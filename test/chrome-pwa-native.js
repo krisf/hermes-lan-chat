@@ -41,7 +41,8 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
   await new Promise((r) => ws.on('open', r));
   await send('Page.enable', {}); await send('Runtime.enable', {}); await send('Network.enable', {});
   const ev = async (expr) => {
-    const guarded = `Promise.race([Promise.resolve().then(() => (${expr})), new Promise((r) => setTimeout(() => r("__EVTIMEOUT__"), 15000))])`;
+    const body = /^\s*return\b/.test(expr) ? expr : (expr.includes(';') ? expr : `return (${expr});`);
+    const guarded = `Promise.race([Promise.resolve().then(() => (new Function(${JSON.stringify(body)}))()), new Promise((r) => setTimeout(() => r("__EVTIMEOUT__"), 15000))])`;
     const r = await send('Runtime.evaluate', { expression: guarded, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error('page eval: ' + JSON.stringify(r.exceptionDetails).slice(0, 200));
     return r.result.value;
@@ -109,7 +110,7 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
     // self-clean
     await ev(`window.__delKey = S.active && S.active.key; if (window.__delKey) sessionFetch(window.__delKey, 'DELETE').catch(()=>{});`, false);
     await sleep(1200);
-    ok('N6 test session deleted', await ev(`fetch('/api/sessions?limit=30').then(r=>r.json()).then(d=>{const a=d.sessions||d;return !Array.isArray(a)||!a.some(x=>x.id===window.__delKey)})`).catch(() => true));
+    ok('N6 test session deleted', await ev(`return fetch('/api/sessions?limit=30').then(r=>r.json()).then(d=>{const a=d.sessions||d;return !Array.isArray(a)||!a.some(x=>x.id===window.__delKey)})`).catch(() => true));
   } catch (e) {
     out.push('DRIVER ' + e.message.slice(0, 160));
     process.exitCode = 1;
