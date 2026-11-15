@@ -7,6 +7,7 @@
 'use strict';
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
 const WebSocket = require('ws');
 const env = Object.fromEntries(fs.readFileSync(os.homedir() + '/.hermes/secrets/hermes-lan-chat.env', 'utf8')
   .split('\n').filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -53,8 +54,20 @@ const mark = (m) => console.log(`+${((Date.now() - t0) / 1000).toFixed(2)}s  ${m
       const wav = wavFrom(sp.pcm, sp.rate);
       fs.writeFileSync(__dirname + '/turn_reply.wav', wav);
       mark(`drained: ${sp.bytes} PCM bytes -> turn_reply.wav (rate 24000)`);
-      console.log(sp.bytes > 50000 ? 'CALL LOOP GREEN' : 'CALL LOOP WEAK (little audio)');
-      process.exit(sp.bytes > 50000 ? 0 : 1);
+      const green = sp.bytes > 50000;
+      console.log(green ? 'CALL LOOP GREEN' : 'CALL LOOP WEAK (little audio)');
+      deleteSession(() => process.exit(green ? 0 : 1));   // no gateway session litter
+    });
+  }
+  function deleteSession(cb) {
+    if (!sid) return cb();
+    const rq = (method, path, cb2) => http.request({ host: '127.0.0.1', port: 8898, path, method, headers: GATE }, (r) => {
+      const c = []; r.on('data', d => c.push(d)); r.on('end', () => cb2(r.statusCode, Buffer.concat(c).toString()));
+    }).on('error', () => cb2(0, '')).end();
+    rq('GET', '/api/session?id=' + encodeURIComponent(sid), (_s, body) => {
+      let j = {}; try { j = JSON.parse(body); } catch (e) {}
+      const row = j.session || j;
+      rq('DELETE', `/api/session?id=${encodeURIComponent(sid)}&request_id=${'0'.repeat(64)}&expected_revision=${row.runtime_revision ?? 0}&expected_generation=${row.runtime_generation ?? 0}`, () => cb());
     });
   }
   function feed(t) { if (sp.ws && sp.ws.readyState === 1) sp.ws.send(JSON.stringify({ text: t })); else if (sp.ws) setTimeout(() => feed(t), 40); }

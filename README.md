@@ -421,3 +421,32 @@ components that landed after boot; TTS leg itself is green).
 - Voice E2E check: `test/voice_roundtrip.sh` (STT+TTS+call-path roundtrip).
 - Voice swap (`tts.voice=...`) is HOT-DISCOVERY — no service restart needed.
 - Call mode auto-pins the session to reasoning='low' on answer; the hang-up leg MUST restore it.
+
+## Brain mode turn policy v3 + mid-sentence merge (2026-11-15)
+- Brain (voice_brain.py, hermes-voice.service, 172.17.0.1:8322) = Silero VAD v6 (CHUNK 256)
+  + fp32 streaming zipformer partials + whisper finals via STT sidecar ring-tail. Acoustics own
+  the endpoint (650 ms quiet => turn reason="quiet"); Smart Turn fp32 p is TELEMETRY ONLY — the
+  ONNX exports did not discriminate reliably on this rig. NEVER re-gate turns on smart p.
+- Client merge ladder (public/index.html): the 650 ms endpoint splits natural pauses
+  ("what do you think about | moving the deck party to sunday"). brainTurn merges turn-2 into
+  CALL.lastSent (key on lastSent+8s window — do NOT barge first: barge flips st to 'listen' and
+  silently disarms the gate); callSend re-merges as backstop; the barge's session.interrupt
+  completes the aborted run with EMPTY text — callTurnDone ignores such ghost-completes within
+  3 s of a send or the fresh question answers deaf.
+- overlap() divides by the SMALLER set: a 1-word spec ('party') always looks "contained" in the
+  full final — brainFinal also corrects when the final is >=1.8x longer (streaming partial lost
+  the head) and stitches CALL.mergeHead back on for locked/merged specs.
+- checkBuild() NEVER reloads while CALL is live (killed in-call resurrects; observed as
+  mid-test "CALL is not defined" when a deploy landed during E2E).
+
+## test-session cleanup (user mandate 2026-11-15)
+Tests self-clean: chrome-brain-e2e E8 + chrome-call-smoke teardown call sessionFetch(key,
+'DELETE'); call-loop.js deleteSession() fences+deletes via proxy /api/session. If a run dies
+mid-way, purge litter:
+1. login: POST serve-ts :9119 /auth/password-login {"provider":"basic","username":LAN_USER,
+   "password":LAN_PASS} (values from ~/.hermes/secrets/hermes-lan-chat.env; keep out of logs).
+2. list: GET /api/sessions?limit=100&offset=N (limit MUST be <=100); candidates = source=='web',
+   not pinned, preview/title matches the test phrases (deck party / PING / PONG / pineapple...).
+3. delete (mutation fence is backend-enforced): GET /api/sessions/{id} for runtime_revision +
+   runtime_generation, then DELETE /api/sessions/{id}?request_id=<64-hex>&expected_revision=<r>
+   &expected_generation=<g>; 409 revision_conflict => refetch row, replay SAME request_id.

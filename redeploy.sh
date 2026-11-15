@@ -88,6 +88,7 @@ mkdir -p metrics
 docker rm -f hermes-lan-chat 2>/dev/null || true
 docker run -d --name hermes-lan-chat --restart unless-stopped \
   -p 8898:8898 -p 8899:8899 \
+  -e PUBLIC_URL=https://chat.krisforbes.ca \
   -v "$PWD/certs:/certs:ro" \
   -v "$PWD/metrics:/metrics" \
   --env-file "$HOME/.hermes/secrets/hermes-lan-chat.env" \

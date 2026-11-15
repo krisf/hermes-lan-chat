@@ -115,6 +115,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.woff2': 'font/woff2', '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 /* ---------------- backend session (cookie + access token) ---------------- */
@@ -327,6 +328,7 @@ async function handleApi(req, res, u) {
       backend: BACKEND, backend_reachable: !!sess,
       wants_login: !sess && (!USER || !PASS),
       mic_url: process.env.MIC_URL || '',
+      public_url: process.env.PUBLIC_URL || '',
       // secure_origin = the origin the CLIENT reaches us over (TLS socket, or
       // X-Forwarded-Proto https when Caddy terminates a real LE cert);
       // https_ready = the self-signed :8899 listener the mic-setup path needs.
@@ -702,6 +704,10 @@ a.btn{display:inline-block;background:#4c7dff;color:#fff;text-decoration:none;bo
 a.alt{background:#1b2432;color:#9fb4d8}.note{color:#8b93a7;font-size:13px}
 .ok{color:#3fb37f}.bad{color:#e06868}</style></head><body><div class="wrap">
 <h1>🎙️ Voice calls need HTTPS (once per device)</h1>
+<h2 style="margin-top:14px">Recommended: use the domain</h2>
+<p><a class="btn" href="https://chat.krisforbes.ca">Open https://chat.krisforbes.ca</a></p>
+<p class="note">Real Let's Encrypt certificate — nothing to install, mic works instantly on every phone, at home or away. Bookmark that address and this page is history.</p>
+<h2>Alternative: LAN address + self-signed cert</h2>
 <p class="note">Phones only hand the microphone to a page served over a secure origin.
 Open the chat over <code>https</code> on port <b>8899</b> and trust this site's certificate once — after that the 📞 call button works everywhere you reach the chat from.</p>
 <h2>0. Try it directly</h2>

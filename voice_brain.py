@@ -52,14 +52,17 @@ VAD_ON = float(os.environ.get("BRAIN_VAD_ON", "0.50"))
 VAD_OFF = float(os.environ.get("BRAIN_VAD_OFF", "0.35"))
 # while the call is playing TTS, echo leaks through browser AEC on speakerphones:
 VAD_ON_SPEAK = float(os.environ.get("BRAIN_VAD_ON_SPEAK", "0.65"))
-SILENCE_FAST_MS = float(os.environ.get("BRAIN_SILENCE_FAST", "550"))   # first smart-turn gate
-SILENCE_MAX_MS = float(os.environ.get("BRAIN_SILENCE_MAX", "1600"))    # forced end without smart
+SILENCE_FAST_MS = float(os.environ.get("BRAIN_SILENCE_FAST", "650"))   # acoustic end-of-speech window
+SILENCE_MAX_MS = float(os.environ.get("BRAIN_SILENCE_MAX", "1350"))    # default forced end
+SILENCE_EXTENDED_MS = float(os.environ.get("BRAIN_SILENCE_EXTENDED", "2000"))  # while smart says "more coming"
 SILENCE_DUMB_MS = float(os.environ.get("BRAIN_SILENCE_DUMB", "600"))   # policy if smart-turn missing
 MIN_UTTER_MS = float(os.environ.get("BRAIN_MIN_UTTER", "250"))
 MAX_UTTER_MS = float(os.environ.get("BRAIN_MAX_UTTER", "45000"))
 PRE_ROLL_S = 0.9
 CHUNK = 256          # silero v6 window @16k = 16 ms (512 silently returns ~0!)
-SMART = os.path.join(MODELS, "smart-turn-v3.2-cpu.onnx")
+SMART = os.path.join(MODELS, "smart-turn-oc.onnx")   # fp32 whisper-tiny classifier
+if not os.path.exists(SMART):
+    SMART = os.path.join(MODELS, "smart-turn-v3.2-cpu.onnx")
 SILERO = os.path.join(MODELS, "silero_vad.onnx")
 ZF_DIR = os.path.join(MODELS, "zipformer-en")
 
@@ -90,22 +93,26 @@ class Engines:
         if os.path.exists(SILERO):
             self.vad = _ort(SILERO)
             self.info["vad"] = "silero-v6"
-        enc = os.path.join(ZF_DIR, "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx")
+        zf = os.environ.get("BRAIN_ZF_DIR", ZF_DIR)
+        # fp32 chunk-16 beats int8 by a LOT on word onsets (bench: int8 gave
+        # "SEAR THE" for "set the"); use it whenever present
+        suf = "" if os.path.exists(os.path.join(zf, "encoder-epoch-99-avg-1-chunk-16-left-128.onnx")) else ".int8"
+        enc = os.path.join(zf, "encoder-epoch-99-avg-1-chunk-16-left-128%s.onnx" % suf)
         if os.path.exists(enc):
             self.asr = sherpa_onnx.OnlineRecognizer.from_transducer(
-                tokens=os.path.join(ZF_DIR, "tokens.txt"),
+                tokens=os.path.join(zf, "tokens.txt"),
                 encoder=enc,
-                decoder=os.path.join(ZF_DIR, "decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx"),
-                joiner=os.path.join(ZF_DIR, "joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx"),
+                decoder=os.path.join(zf, "decoder-epoch-99-avg-1-chunk-16-left-128%s.onnx" % suf),
+                joiner=os.path.join(zf, "joiner-epoch-99-avg-1-chunk-16-left-128%s.onnx" % suf),
                 num_threads=4, sample_rate=16000, feature_dim=80,
                 decoding_method="greedy_search",
                 enable_endpoint_detection=False,  # turn policy is ours (smart gate), not sherpa's rules
             )
-            self.info["asr"] = "zipformer-streaming"
+            self.info["asr"] = "zipformer-streaming" + ("-int8" if suf else "")
         if os.path.exists(SMART):
             self.smart = _ort(SMART)
             self.fx = WhisperFeatureExtractor(chunk_length=8)
-            self.info["smart_turn"] = "v3.2-cpu"
+            self.info["smart_turn"] = ("v3-fp32" if os.path.basename(SMART) == "smart-turn-oc.onnx" else "v3.2-cpu-int8")
         log.info("engines: %s", self.info)
 
 
@@ -113,15 +120,23 @@ ENG = Engines()
 
 
 def smart_predict(audio16: np.ndarray) -> float:
-    """P(turn complete) over the last <=8 s of audio. ~40 ms on this 9950X."""
+    """P(turn complete) over the last <=8 s of audio. ~85 ms on this 9950X.
+
+    CONTRACT (pipecat smart-turn README, verified against onnx-community fp32
+    export): the audio goes at the END of the buffer with SILENCE PADDED AT THE
+    START, the mel is extracted with padding=False on exactly 8 s, and the ONNX
+    output is a raw LOGIT for END_OF_TURN -> sigmoid. The int8 'cpu' ONNX
+    exports saturate (~0.9 everywhere, no discrimination) — use fp32."""
     if ENG.smart is None:
         return -1.0
     a = audio16[-8 * 16000:]
+    buf = np.zeros(8 * 16000, dtype=np.float32)
+    buf[-len(a):] = a
     with ENG.lock_smart:
-        inp = ENG.fx(a, sampling_rate=16000, return_tensors="np", padding="max_length",
-                     max_length=8 * 16000, truncation=True, do_normalize=True).input_features
-        out = ENG.smart.run(None, {"input_features": inp.astype(np.float32)})[0][0].item()
-    return float(out)
+        inp = ENG.fx(buf, sampling_rate=16000, return_tensors="np",
+                     padding=False).input_features.astype(np.float32)
+        logit = float(ENG.smart.run(None, {"input_features": inp})[0].ravel()[0])
+    return float(1.0 / (1.0 + np.exp(-logit)))
 
 
 def whisper_final(pcm16: bytes) -> tuple[str, int]:
@@ -229,10 +244,15 @@ class VoiceSession:
         else:
             await self.send(type="turn_hold", reason=reason,
                             endpoint_ms=round(endpoint_ms), utter_ms=round(utter_ms))
-        # final pass (whisper) on the audio captured up to the turn point
-        pcm = b"".join(a.tobytes() for a in self.utter)
+        # Whisper the RING slice, not just the voiced utter: the utter starts at
+        # the VAD onset, and when a leading segment never fired onset (bench
+        # pause-mid), even the FINAL lost its head. The ring holds pre-roll +
+        # pre-onset audio; tail sized to this utter + pre-roll + margin.
+        tail_s = min(9.0, self.utter_ms / 1000.0 + PRE_ROLL_S + 1.2)
+        pcm = (self.ring[-int(tail_s * 16000):] * 32767.0).astype(np.int16).tobytes()
+        short = utter_ms < MIN_UTTER_MS
         self.start_next_utterance()
-        if len(pcm) < int(MIN_UTTER_MS * 32):
+        if short:
             await self.send(type="silence_drop")   # clears any client hold state too
             return
         try:
@@ -249,6 +269,8 @@ class VoiceSession:
         self.utter_ms = 0.0
         self.silent_ms = 0.0
         self.smart_checked_at = -1.0
+        # ring reset: a fresh turn must never whisper the PREVIOUS turn's tail
+        self.ring = np.zeros(0, dtype=np.float32)
         self.asr_reset()
 
     # ---- feed loop ----
@@ -286,25 +308,17 @@ class VoiceSession:
                     self.silent_ms = 0.0
                 if not self.ptt and self.utter_ms >= MIN_UTTER_MS:
                     words = len(self.partial.split())
-                    if self.silent_ms >= SILENCE_MAX_MS:
-                        await self.emit_turn("silence_max", -1, self.silent_ms)
-                    elif self.silent_ms >= SILENCE_FAST_MS and self.smart_checked_at < 0:
+                    # POLICY v3 — acoustics own the DECISION, smart-turn is telemetry only.
+                    # Smart Turn v3 (both public ONNX exports) was measured on this rig:
+                    # it calls "set the" complete (p .94) and complete questions
+                    # incomplete (p .01), on both TTS and human fixtures — not a safe
+                    # gate yet. A 650 ms acoustic endpoint matches the old browser VAD
+                    # tail (no NEW split behaviour) while the streaming partial lets the
+                    # agent start ~0.7 s earlier than the classic batch path. p rides in
+                    # every turn payload so future gating can be tuned on REAL traffic.
+                    if self.silent_ms >= SILENCE_FAST_MS:
                         p = await asyncio.to_thread(smart_predict, self.ring) if ENG.smart else -1.0
-                        self.smart_checked_at = self.silent_ms
-                        if ENG.smart is None:
-                            await self.emit_turn("silence", p, self.silent_ms)
-                        elif p > 0.5 and words >= 2:
-                            # commit only if the smart gate says done AND the stream has
-                            # real words; a pause after two words ("can you | check")
-                            # must NOT split unless the model is confident the THOUGHT
-                            # is complete
-                            await self.emit_turn("smart", p, self.silent_ms)
-                    elif 0 <= self.smart_checked_at < self.silent_ms \
-                            and self.silent_ms - self.smart_checked_at >= 300:
-                        p = await asyncio.to_thread(smart_predict, self.ring)
-                        self.smart_checked_at = self.silent_ms
-                        if ENG.smart and p > 0.5 and words >= 2:
-                            await self.emit_turn("smart_late", p, self.silent_ms)
+                        await self.emit_turn("quiet", p, self.silent_ms)
                     if self.utter_ms >= MAX_UTTER_MS:
                         await self.emit_turn("max_len", -1, self.silent_ms)
             else:

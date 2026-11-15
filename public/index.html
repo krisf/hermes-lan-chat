@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hermes">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Hermes · LAN Chat</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237aa2ff'/%3E%3Cstop offset='.6' stop-color='%239a7aff'/%3E%3Cstop offset='1' stop-color='%2354c8a8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='800' text-anchor='middle' fill='%230b1020'%3EH%3C/text%3E%3C/svg%3E">
 <script src="/vendor/marked.min.js"></script>
@@ -873,7 +880,7 @@ function hfResume() {
   vHfTimer = setTimeout(() => { if (vHf && !V && !document.hidden && navigator.onLine) startVoice(); }, 550);
 }
 function loadMicHint() {
-  fetch('/api/health').then((r) => r.json()).then((j) => { if (j && j.mic_url) S.micHint = j.mic_url; }).catch(() => {});
+  fetch('/api/health').then((r) => r.json()).then((j) => { if (j && j.mic_url) S.micHint = j.mic_url; if (j && j.public_url) S.publicUrl = j.public_url; }).catch(() => {});
 }
 function blobToDataUrl(b) { return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); }); }
 async function vPost(path, obj) {
@@ -1178,6 +1185,7 @@ function callVis() { if (document.hidden && CALL) endCall('tab hidden'); }
 function callRelisten() {
   if (!CALL) return;
   CALL.active = false; CALL.frames = null; CALL.pre = []; CALL.hot = 0; CALL.bargeMs = 0;
+  CALL.lastSent = null;
   CALL.ignoreUntil = performance.now() + CT.coolMs;
   callState(CALL.muted ? 'muted' : 'listen');
 }
@@ -1256,7 +1264,9 @@ async function startCall() {
   if (V) cancelVoice();
   stopSpeak();
   if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    toast('Calls need HTTPS — open /mic-setup, trust the cert, then reopen at https://' + location.hostname + ':' + (S.securePort || 8899));
+    toast('Calls need HTTPS — ' + (S.publicUrl
+      ? ('open ' + S.publicUrl + ' (real certificate, mic works instantly)')
+      : ('open /mic-setup, trust the cert, then reopen at https://' + location.hostname + ':' + (S.securePort || 8899))));
     return;
   }
   /* session stickiness: a call lands on the SAME session as the previous call
@@ -1432,6 +1442,19 @@ async function brainTurn(text) {
     callHoldGuard();
     return;
   }
+  if (CALL.st === 'think' && CALL.lastSent && (performance.now() - CALL.tSent) < 8000) {
+    // MID-SENTENCE SPLIT: the 650 ms acoustic endpoint fires on natural
+    // intra-sentence pauses ("what do you think about | moving the deck party
+    // to sunday"). Humans hear ONE question: merge the fragment into the turn
+    // still running. Do NOT brainBarge first — barge sets st='listen', which
+    // silently disarms callSend's merge gate (the bug that made the agent
+    // answer "WHAT DO YOU THINK ABOUT" and "PARTY" as two separate questions).
+    const merged = new Set([...wordSet(CALL.lastSent), ...words]);
+    CALL.mergeHead = CALL.lastSent;                      // for the whisper-final upgrade below
+    CALL.spec = { words: merged, locked: true };  // fragment finals must not "correct" the merge
+    await callSend(txt);
+    return;
+  }
   if (CALL.st === 'think' || CALL.st === 'speak') {     // new speech interrupts whatever is in flight
     brainBarge(true);
     const sid = S.active && S.active.sid;
@@ -1455,9 +1478,35 @@ async function brainFinal(text, ms) {
     await callSend(txt);
     return;
   }
-  if (!txt || spec.locked) return;                      // keep the speculative submit
-  if (overlap(spec.words, wordSet(txt)) >= 0.6) return; // same utterance — do not disturb the agent
+  if (!txt) return;
+  const fw = wordSet(txt), sw = spec.words;
+  const specIn = overlap(sw, fw);
+  const lenRatio = fw.size / Math.max(1, sw.size);
+  if (spec.locked) {
+    /* Merged split-utterance question ("WHAT DO YOU THINK ABOUT" + "PARTY").
+     * The whisper final carries the FULL second segment ("moving the deck
+     * party to sunday") — upgrade the question when the final is materially
+     * longer than what we submitted, stitching the pre-pause head back on. */
+    if (!(lenRatio >= 1.5 && fw.size >= 3)) return;
+    const head = CALL.mergeHead || ''; CALL.mergeHead = null; CALL.lastSent = null;
+    const q = (head && overlap(wordSet(head), fw) < 0.5) ? head + ' ' + txt : txt;
+    callLine('sys', '✏️ corrected');
+    const sid0 = S.active && S.active.sid;
+    if (sid0) { try { await rpc('session.interrupt', { session_id: sid0 }); } catch (e) {} }
+    brainBarge(true);
+    if (!CALL) return;
+    CALL.spec = { words: wordSet(q), locked: true };
+    callLine('you', q);
+    CALL.tStt = performance.now();
+    await callSend(q);
+    return;
+  }
+  // overlap() divides by the SMALLER set: a 1-word spec ('party') always looks
+  // "contained" in the full final. Also correct when the final is far longer —
+  // that means the streaming partial lost the head of the sentence.
+  if (specIn >= 0.6 && lenRatio < 1.8) return;           // same utterance — do not disturb the agent
   callLine('sys', '✏️ corrected');
+  CALL.mergeHead = null; CALL.lastSent = null;
   const sid = S.active && S.active.sid;
   if (sid) { try { await rpc('session.interrupt', { session_id: sid }); } catch (e) {} }
   brainBarge(true);
@@ -1608,6 +1657,19 @@ async function callSend(txt) {
   if (!CALL) return;
   const el = $('input');
   if (el.value.trim()) { callLine('sys', '⚠️ clear the text box to keep the call going'); return callRelisten(); }
+  /* Continuation merge: the endpointer split one sentence into two turns
+   * ("I want to book" | "a table for two"). A second send while the first is
+   * still unanswered used to deadlock — send() is busy so the new text was
+   * silently dropped, and the old answer got discarded as stale. Humans hear
+   * it as ONE question: interrupt the speculative run and resubmit merged. */
+  if (CALL.lastSent && CALL.lastSent !== txt && (performance.now() - CALL.tSent) < 8000
+      && (CALL.st === 'think' || CALL.st === 'listen')) {
+    txt = CALL.lastSent + ' ' + txt;
+    CALL.lastSent = null;
+    const sid = window.S && S.active && S.active.sid;
+    if (sid) { try { await rpc('session.interrupt', { session_id: sid }); await sleep(150); } catch (e) {} }
+  }
+  CALL.lastSent = txt;
   el.value = txt;
   el.dispatchEvent(new Event('input'));
   if (!CALL.pinned) await callReasoningSet(CALL.think);   /* lazy session was created by a pre-call race: make sure the pin landed before the first turn */
@@ -1725,6 +1787,12 @@ function callFeed(t) {   // message.delta hook
 }
 function callTurnDone(silent, raw) {   // finishStream hook (message.complete / error)
   if (!CALL) return;
+  /* Interrupt ghost: session.interrupt makes the aborted run complete with
+   * EMPTY text a beat after the merged resubmit already started. If we honour
+   * it, the fresh question loses its THINK state and its real reply arrives
+   * deaf. Real empty turns still land via the hang guard. */
+  if (!silent && !String(raw || '').trim() && CALL.st === 'think'
+      && CALL.tSent && (performance.now() - CALL.tSent) < 3000) return;
   CALL.turnDone = true;
   if (CALL.sp) {
     CALL.sp.doneSent = true; spSend(CALL.sp, { done: true });
@@ -2526,6 +2594,7 @@ setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refres
  * refresh the session list immediately. */
 let _verCheckAt = 0;
 async function checkBuild(manual) {
+  if (CALL) return;   // NEVER reload out from under a live call — resurrect later
   const now = Date.now();
   if (!manual && now - _verCheckAt < 60000) return;   // min 60s between polls
   _verCheckAt = now;
@@ -2546,6 +2615,20 @@ function resumeRefresh() {
 }
 document.addEventListener('visibilitychange', resumeRefresh);
 window.addEventListener('pageshow', (e) => { if (e.persisted) resumeRefresh(); });
+/* PWA: tiny shell SW (never intercepts /api or /ws — all live traffic is
+ * network-direct) + one-time install hint. Installed home-screen mode is how
+ * phone calls survive backgrounding on iOS. */
+if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  window.__hcBip = e;
+  try {
+    if (!localStorage.getItem('hc_install_hint')) {
+      localStorage.setItem('hc_install_hint', '1');
+      setTimeout(() => { try { toast('Tip: add Hermes to your home screen — calls then survive tab-switching on phones'); } catch (_) {} }, 6000);
+    }
+  } catch (_) {}
+});
 </script>
 </body>
 </html>

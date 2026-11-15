@@ -14,6 +14,7 @@ Run:  .venv-stt/bin/python tests/brain-bench.py [--url ws://172.17.0.1:8322]
 import asyncio
 import io
 import json
+import time
 import re
 import sys
 import urllib.request
@@ -46,8 +47,15 @@ CASES = [
 def synth(text: str) -> np.ndarray:
     body = json.dumps({"model": "qwen3-tts", "input": text, "voice": "serena"}).encode()
     req = urllib.request.Request(TTS, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        raw = r.read()
+    raw = b""
+    for _ in range(3):   # the daemon intermittently returns short/empty audio under load
+        with urllib.request.urlopen(req, timeout=120) as r:
+            raw = r.read()
+        if len(raw) > 24000 * 2:   # >= 0.5 s of s16le @24k
+            break
+        time.sleep(1.5)
+    if len(raw) < 24000 * 2:
+        raise RuntimeError(f"TTS returned silence for {text!r}")
     a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0   # daemon = raw s16le mono 24k
     n = int(len(a) * 16000 / 24000)
     return np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a)
@@ -99,7 +107,7 @@ async def one(name, pcm, gold):
         for i in range(0, len(pcm), N):
             await ws.send(pcm[i:i+N].tobytes())
             await asyncio.sleep(N / 16000 / 1.5)
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(3.5)
         r.cancel()
     turns = [e for e in ev if e["type"] in ("turn", "turn_hold")]
     finals = [e for e in ev if e["type"] == "final"]

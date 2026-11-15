@@ -141,6 +141,9 @@ let eventHook = () => {};
   await sleep(1500);
   ok('D3 teardown clean', await ev('CALL === null && $("callLayer").hidden'));
   ok('E no page exceptions', errors.length === 0, errors.join(' | ').slice(0, 200));
+  // Self-cleaning: delete the session this smoke minted (no gateway litter).
+  await ev(`window.__delKey = S.active && S.active.key; if (window.__delKey) sessionFetch(window.__delKey, 'DELETE').catch(() => {}); try { localStorage.removeItem('hc_callsess'); } catch (e) {}`, false);
+  await sleep(1500);
   } catch (e) {
     ok('DRIVER ' + e.message.slice(0, 160), false);
   }

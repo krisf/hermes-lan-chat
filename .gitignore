@@ -3,3 +3,6 @@ node_modules/
 certs/
 metrics/
 *.log
+models/
+zipformer-en-fp32/
+__pycache__/
