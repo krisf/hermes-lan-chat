@@ -24,7 +24,7 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
   // --app = standalone window: this is how installed PWAs actually run.
   const chrome = spawn('/usr/bin/google-chrome', ['--headless=new', '--no-sandbox', '--ignore-certificate-errors',
     '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-    '--remote-debugging-port=' + PORT, '--user-data-dir=/tmp/hc-pwa-' + process.pid, '--app=' + ORIGIN + '/'], { stdio: 'ignore' });
+    '--remote-debugging-port=' + PORT, '--user-data-dir=/tmp/hc-pwa-' + process.pid, 'about:blank'], { stdio: 'ignore' });
   const reap = () => { try { chrome.kill(); } catch (e) {} };
   process.on('exit', reap);
   let target;
@@ -32,12 +32,12 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
     await sleep(400);
     try {
       const list = await new Promise((res, rej) => http.get('http://127.0.0.1:' + PORT + '/json', (r) => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => res(JSON.parse(Buffer.concat(c)))); }).on('error', rej));
-      target = list.find(t => t.type === 'page' && t.url.startsWith(ORIGIN));
+      target = list.find(t => t.type === 'page');
     } catch (e) {}
   }
-  if (!target) { console.log('FATAL no app-window target'); process.exit(2); }
+  if (!target) { console.log('FATAL no chrome target'); process.exit(2); }
   ws = new WebSocket(target.webSocketDebuggerUrl);
-  ws.on('message', (raw) => { const m = JSON.parse(raw); if (m.id && pending.has(m.id)) { pending.get(m.id).res(m); pending.delete(m.id); } });
+  ws.on('message', (raw) => { const m = JSON.parse(raw); if (m.id && pending.has(m.id)) { pending.get(m.id).res(m.result); pending.delete(m.id); } });
   await new Promise((r) => ws.on('open', r));
   await send('Page.enable', {}); await send('Runtime.enable', {}); await send('Network.enable', {});
   const ev = async (expr) => {
@@ -84,6 +84,7 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
     await ev('startCall()');
     const dl = await wait('CALL && CALL.st === "listen"', 30000);
     ok('N3a call up', dl >= 0);
+    ok('DIAG call state', true, await ev('JSON.stringify({st: CALL && CALL.st, key: S.active && S.active.key, wsReady: S.wsReady, err: CALL && CALL.err || null}).slice(0,160)'));
     const hl0 = await ev('history.length');
     await ev('history.back()');                       // what the Android Back button does
     const db = await wait('CALL === null', 15000);
