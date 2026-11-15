@@ -628,6 +628,34 @@ setInterval(() => {
   }
 }, 30000);
 
+/* ---------------- voice brain bridge: browser <-> host voice_brain.py -------
+ * The brain (ws://172.17.0.1:8322 — host CPU sidecar) owns turn taking during
+ * calls: Silero VAD, streaming zipformer partials, Smart-Turn semantic
+ * endpointing, and whisper finals. Frames pipe verbatim both ways; no gateway
+ * ticket needed (the chat gate already authenticated this browser, and the
+ * brain binds the docker bridge only). If the brain is down the browser falls
+ * back to its classic local VAD loop — a missing brain must never kill calls.
+ */
+const BRAIN_WS = process.env.BRAIN_WS || 'ws://172.17.0.1:8322';
+const brainWss = new WebSocketServer({ noServer: true });
+
+function attachBrainUpgrade(req, socket, head) {
+  brainWss.handleUpgrade(req, socket, head, (browser) => {
+    const backend = new WebSocket(BRAIN_WS, { handshakeTimeout: 8000, maxPayload: 4 * 1024 * 1024 });
+    const queue = [];
+    backend.on('open', () => { for (const q of queue.splice(0)) backend.send(q[0], { binary: q[1] }); });
+    backend.on('message', (buf, isBinary) => { if (browser.readyState === WebSocket.OPEN) browser.send(buf, { binary: isBinary }); });
+    backend.on('close', () => { try { browser.close(1011, 'brain closed'); } catch (_) {} });
+    backend.on('error', () => { try { browser.close(4502, 'brain down'); } catch (_) {} });
+    browser.on('message', (data, isBinary) => {
+      if (backend.readyState === WebSocket.OPEN) backend.send(data, { binary: isBinary });
+      else if (backend.readyState === WebSocket.CONNECTING && queue.length < 512) queue.push([data, isBinary]);
+    });
+    browser.on('close', () => { try { backend.close(); } catch (_) {} });
+    browser.on('error', () => {});
+  });
+}
+
 /* ---------------- static UI ---------------- */
 
 /* ---------------- mic setup (secure-context helper) ----------------
@@ -737,12 +765,13 @@ async function appHandler(req, res) {
 function attachUpgrade(srv) {
   srv.on('upgrade', (req, socket, head) => {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname !== '/ws' && !AUDIO_WS_PATHS.has(u.pathname)) { socket.destroy(); return; }
+    if (u.pathname !== '/ws' && u.pathname !== '/api/voice' && !AUDIO_WS_PATHS.has(u.pathname)) { socket.destroy(); return; }
     if (!gateOk(req)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Hermes Chat"\r\nConnection: close\r\n\r\n');
       socket.destroy(); return;
     }
     if (u.pathname === '/ws') { wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req)); return; }
+    if (u.pathname === '/api/voice') { attachBrainUpgrade(req, socket, head); return; }
     attachAudioUpgrade(req, socket, head, u);
   });
 }
