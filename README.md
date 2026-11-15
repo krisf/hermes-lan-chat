@@ -489,3 +489,25 @@ mid-way, purge litter:
 3. delete (mutation fence is backend-enforced): GET /api/sessions/{id} for runtime_revision +
    runtime_generation, then DELETE /api/sessions/{id}?request_id=<64-hex>&expected_revision=<r>
    &expected_generation=<g>; 409 revision_conflict => refetch row, replay SAME request_id.
+
+## PWA "near-native" fidelity (2026-11-15)
+
+Install: open https://chat.krisforbes.ca on the phone → Chrome menu → *Add to
+home screen* (or the one-time ✚ install hint). It then opens frameless
+(no URL bar), own Recents card, splash, portrait lock. Long-press the icon for
+the **Voice call** shortcut (`/?call=1` auto-dials, then cleans the URL).
+
+Native-feel contracts in `public/index.html`:
+- Hardware **Back** pops layers, never quits mid-call: an active call pushes one
+  sentinel history entry; `popstate` ends the call (`endCall('back')` — which
+  must NOT history.back() again) else closes the voice popover. Hang-up button
+  pops the sentinel itself so Back stays one-entry-aligned.
+- `@media (display-mode: standalone)` pads notch/gesture-bar safe areas for
+  body, call layer, and popover (`viewport-fit=cover` already set).
+- Service worker stays network-first and NEVER caches `/api` or `/ws`.
+
+Headless note: Chrome `--app` does NOT report `display-mode: standalone`, so
+`test/chrome-pwa-native.js` asserts the *logic* (back contract, auto-dial,
+manifest fields incl. `shortcuts`/`display_override`/`orientation`) and marks
+display-mode as a real-device check item. Gate login in CDP tests must be
+FORM-ENCODED (`user=&pass=`) and cookie `hc_gate` set at plain-http host scope.

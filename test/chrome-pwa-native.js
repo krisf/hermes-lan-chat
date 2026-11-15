@@ -54,12 +54,18 @@ const send = (method, params) => new Promise((res, rej) => { const id = ++msgId;
     return -1;
   };
   try {
-    // gate cookie
-    const login = await new Promise((res) => {
-      const req = http.request({ host: U.hostname, port: U.port, path: '/gate/login', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (r) => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => res({ cookie: r.headers['set-cookie'] })); });
-      req.end(JSON.stringify({ username: env.CHAT_USER, password: env.CHAT_PASS }));
+    // real gate cookie: form-encoded login like a browser would (JSON body is rejected)
+    const gateTok = await new Promise((res, rej) => {
+      const body = 'user=' + encodeURIComponent(env.CHAT_USER) + '&pass=' + encodeURIComponent(env.CHAT_PASS);
+      const rq = http.request({ host: '127.0.0.1', port: 8898, path: '/gate/login', method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': Buffer.byteLength(body) } }, (x) => {
+        const m = String((x.headers['set-cookie'] || [])[0] || '').match(/hc_gate=([^;]+)/);
+        res(m ? m[1] : null); x.resume(); x.on('end', () => {});
+      });
+      rq.on('error', rej); rq.write(body); rq.end();
     });
-    for (const c of login.cookie || []) await send('Network.setCookie', { url: ORIGIN, name: c.split('=')[0], value: c.split('=')[1].split(';')[0] });
+    if (!gateTok) throw new Error('gate login failed (no hc_gate cookie)');
+    await send('Network.setCookie', { name: 'hc_gate', value: gateTok, url: 'http://127.0.0.1', path: '/' });
     await send('Page.navigate', { url: ORIGIN + '/' });
     await wait('window.CALL !== undefined && !!document.getElementById("btnCall")', 20000);
 
