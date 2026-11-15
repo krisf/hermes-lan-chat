@@ -587,7 +587,7 @@ function handleEvent(ev) {
   }
 
   if (type === 'message.start') { startAssistant(); }
-  else if (type === 'message.delta') { appendDelta(ev.payload?.text ?? ''); }
+  else if (type === 'message.delta') { appendDelta(ev.payload?.text ?? '', ev.payload?.user_row_id); }
   else if (type === 'message.complete') {
     const p = ev.payload || {};
     if (p.text) {
@@ -595,7 +595,7 @@ function handleEvent(ev) {
       const text = String(p.text);
       if (text.length >= (S.liveMsg.raw?.length ?? 0)) { S.liveMsg.raw = text; renderAssistant(); }
     }
-    finishStream(false);
+    finishStream(false, p.user_row_id);
   }
   else if (type === 'reasoning.delta') { appendThinking(ev.payload?.text ?? ''); }
   else if (type === 'tool.start') { addTool(ev.payload); }
@@ -641,9 +641,9 @@ function msgNode(role, text) {
   else body.innerHTML = mdToHtml(text) || '<span class="caret"></span>';
   return { node: wrap, body };
 }
-function appendDelta(t) {
+function appendDelta(t, row) {
   if (!t) return;
-  callFeed(t);
+  callFeed(t, row);
   if (!S.liveMsg) startAssistant();
   S.liveMsg.raw = (S.liveMsg.raw || '') + t;
   if (nearBottom()) { renderAssistant(); scrollDown(); } else renderAssistant();
@@ -657,7 +657,7 @@ function renderAssistant() {
     S.liveMsg.node.querySelector('.body').innerHTML = mdToHtml(S.liveMsg.raw) + '<span class="caret"></span>';
   });
 }
-function finishStream(silent) {
+function finishStream(silent, row) {
   S.streaming = false; $('turnHint').textContent = ''; $('btnStop').style.display = 'none';
   if (S.liveMsg) {
     const body = S.liveMsg.node.querySelector('.body');
@@ -668,7 +668,7 @@ function finishStream(silent) {
     const th = S.liveMsg.node.querySelector('.think');
     if (th) { th.open = false; const t = (S.liveMsg.think || '').length;
       th.querySelector('summary').innerHTML = '💭 thought process <span style="color:var(--faint)">' + (t ? t + ' chars' : 'empty') + '</span>'; }
-    if (CALL) callTurnDone(!!silent, S.liveMsg.raw || '');
+    if (CALL) { if (!(CALL.row && row != null && String(row) !== String(CALL.row))) callTurnDone(!!silent, S.liveMsg.raw || ''); }
     else if (S.liveMsg.raw && !silent && (S.autoSpeak || vHf)) speakText(S.liveMsg.raw, S.liveMsg.node.querySelector('.speakone'));
     else if (vHf && !silent) hfResume();
     S.liveMsg = null;
@@ -1673,7 +1673,11 @@ async function callSend(txt) {
   el.value = txt;
   el.dispatchEvent(new Event('input'));
   if (!CALL.pinned) await callReasoningSet(CALL.think);   /* lazy session was created by a pre-call race: make sure the pin landed before the first turn */
-  callState('think'); CALL.turnDone = false; CALL.tSent = performance.now();
+  if (!CALL.persona) await callPersonaSet();               /* same race for the persona: startCall found no session yet (fresh client) */
+  callState('think'); CALL.turnDone = false; CALL.tSent = performance.now(); CALL.row = null;   // row unknown until prompt.submit returns (fail-open window ~100ms)
+  /* THINK hang guard: ghost-completes are ignored now, so a genuinely silent
+   * reply must still return to LISTEN — 25 s of no audio = give up politely. */
+  { const tg = CALL.gen; setTimeout(() => { if (CALL && CALL.gen === tg && CALL.st === 'think' && !CALL.sp) { callMetric(); callRelisten(); } }, 25000); }
   try {
     await send();
     try { if (S.active && S.active.key) localStorage.setItem('hc_callsess', S.active.key); } catch (e) {}
@@ -1778,21 +1782,28 @@ function callMetric() {
   CALL.tEnd = CALL.tStt = CALL.tTok = CALL.tSent = CALL.tAud = 0; CALL.endpointMs = 0; CALL.endpointWhy = '';
   fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) }).catch(() => {});
 }
-function callFeed(t) {   // message.delta hook
+function callFeed(t, row) {   // message.delta hook
   if (!CALL || !CALL.tts || !t) return;
   if (CALL.st !== 'think' && CALL.st !== 'speak') return;   // barge captured a new utterance: stay quiet
+  /* Turn stamp: prompt.submit returns user_row_id; events carry it. A superseded
+   * (merged/barge-interrupted) turn's reply must never open the voice for the NEW
+   * question — that race made the agent answer an old fragment while CALL thought
+   * it was waiting for the merged one. */
+  if (CALL.row != null && row != null && String(row) !== String(CALL.row)) return;
   if (!CALL.tTok && CALL.tSent) CALL.tTok = performance.now();
   if (!CALL.sp) callOpenSpeak();
   if (CALL.sp) spSend(CALL.sp, { text: t });
 }
 function callTurnDone(silent, raw) {   // finishStream hook (message.complete / error)
   if (!CALL) return;
-  /* Interrupt ghost: session.interrupt makes the aborted run complete with
-   * EMPTY text a beat after the merged resubmit already started. If we honour
-   * it, the fresh question loses its THINK state and its real reply arrives
-   * deaf. Real empty turns still land via the hang guard. */
-  if (!silent && !String(raw || '').trim() && CALL.st === 'think'
-      && CALL.tSent && (performance.now() - CALL.tSent) < 3000) return;
+  /* Interrupt ghost: session.interrupt (or a queued-over run) makes the
+   * superseded turn complete with EMPTY text — and it can land SECONDS after
+   * the merged resubmit (measured 4.6 s), so a time window cannot catch it.
+   * Any empty-text completion while we still await OUR reply is a ghost:
+   * honouring it relistens and the real reply arrives deaf (this was the
+   * brain-mode deadlock). Real empty replies are caught by the 25 s THINK
+   * guard in callSend. */
+  if (!silent && !String(raw || '').trim() && CALL.st === 'think' && CALL.lastSent) return;
   CALL.turnDone = true;
   if (CALL.sp) {
     CALL.sp.doneSent = true; spSend(CALL.sp, { done: true });
@@ -2308,6 +2319,7 @@ async function send() {
   $('turnHint').textContent = 'starting…';
   try {
     const res = await rpc('prompt.submit', { session_id: S.active.sid, text: sendText, title_preview: (text || sendText).slice(0, 60) });
+    if (window.CALL) CALL.row = res?.user_row_id ?? null;   // turn stamp for callFeed/callTurnDone
     S.sentAttachments = []; renderAttachments();   // consumed by the turn: chips fade out
     // Mid-turn sends don't block: the gateway applies display.busy_input_mode
     // (interrupt → the live turn redirects with these words; steer → injected at

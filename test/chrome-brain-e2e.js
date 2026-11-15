@@ -110,11 +110,15 @@ let eventHook = () => {};
 
     // instrument the call turn machinery BEFORE any audio so the E3 failure
     // dump shows exactly which hook saw what state
-    await ev(`window.__dbg2 = []; (function () {
-      const f1 = window.callFeed; window.callFeed = function (t) { try { window.__dbg2.push('feed st=' + (CALL && CALL.st) + ' tts=' + !!(CALL && CALL.tts) + ' t=' + JSON.stringify(String(t || '').slice(0, 14))); } catch (e) {} return f1.apply(this, arguments); };
-      const f2 = window.callTurnDone; window.callTurnDone = function (s, r) { try { window.__dbg2.push('done silent=' + s + ' raw=' + JSON.stringify(String(r || '').slice(0, 24)) + ' st=' + (CALL && CALL.st)); } catch (e) {} return f2.apply(this, arguments); };
-      const f3 = window.callSend; window.callSend = function (x) { try { window.__dbg2.push('send ' + JSON.stringify(String(x).slice(0, 40)) + ' st=' + (CALL && CALL.st) + ' last=' + JSON.stringify(String(CALL && CALL.lastSent || '').slice(0, 24))); } catch (e) {} return f3.apply(this, arguments); };
-      const f4 = window.callOpenSpeak; window.callOpenSpeak = function () { try { window.__dbg2.push('openSpeak tts=' + !!(CALL && CALL.tts) + ' sp=' + !!(CALL && CALL.sp)); } catch (e) {} return f4.apply(this, arguments); };
+    await ev(`window.__submits = []; (function () {
+      window.__dbg2 = []; (function () {
+        const f1 = window.callFeed; window.callFeed = function (t, row) { try { window.__dbg2.push('feed st=' + (CALL && CALL.st) + ' row=' + row + '/' + (CALL && CALL.row) + ' t=' + JSON.stringify(String(t || '').slice(0, 12))); } catch (e) {} return f1.apply(this, arguments); };
+        const f2 = window.callTurnDone; window.callTurnDone = function (s, r) { try { window.__dbg2.push('done silent=' + s + ' raw=' + JSON.stringify(String(r || '').slice(0, 20)) + ' st=' + (CALL && CALL.st) + ' age=' + Math.round(performance.now() - (CALL && CALL.tSent || 0)) + ' tEnd0=' + !!(CALL && CALL.tEnd)); } catch (e) {} return f2.apply(this, arguments); };
+        const f3 = window.callSend; window.callSend = function (x) { try { window.__dbg2.push('send ' + JSON.stringify(String(x).slice(0, 40)) + ' st=' + (CALL && CALL.st) + ' last=' + JSON.stringify(String(CALL && CALL.lastSent || '').slice(0, 24))); } catch (e) {} return f3.apply(this, arguments); };
+        const f4 = window.callOpenSpeak; window.callOpenSpeak = function () { try { window.__dbg2.push('openSpeak tts=' + !!(CALL && CALL.tts) + ' sp=' + !!(CALL && CALL.sp)); } catch (e) {} return f4.apply(this, arguments); };
+      })();
+      const rpcOrig = window.rpc; window.rpc = function (m, p) { try { if (m === 'prompt.submit') window.__submits.push(JSON.stringify(p.text).slice(0, 80)); } catch (e) {} return rpcOrig.apply(this, arguments); };
+      const cs = window.callState; window.callState = function (s) { try { const st = new Error().stack.split(String.fromCharCode(10)).slice(2, 5).map(x => x.trim().replace('at ', '').slice(0, 46)).join('<'); window.__dbg2.push('STATE->' + s + ' {' + st + '}'); } catch (e) {} return cs.apply(this, arguments); };
     })();`, false);
 
     // Freeze the silent stub stream so the injected clip is the ONLY audio.
@@ -143,11 +147,11 @@ let eventHook = () => {};
       await ev(`window.__hf = []; if (!window.__hfPatched) { window.__hfPatched = 1; const orig = window.handleFrame; window.handleFrame = function (f, g) { try { if (f && f.method === 'event') window.__hf.push((f.params && f.params.type) + '@' + String(f.params && f.params.session_id || '-').slice(0, 9)); } catch (e) {} return orig.apply(this, arguments); }; }`, false);
       await ev('rpc("prompt.submit",{session_id:S.active.sid,text:"Reply with exactly: PING2"}).then(r=>{window.__ping2=JSON.stringify(r)}).catch(e=>{window.__ping2="ERR:"+e.message})');
       await sleep(30000);
-      dbg = await ev(`(function(){ try { return JSON.stringify({st: CALL && CALL.st, gen: CALL && CALL.gen, sid: (window.S && S.active && S.active.sid), sp: CALL && !!CALL.sp, dbg2: (window.__dbg2||[]).slice(0,60)}); } catch(e){ return 'ev err ' + e.message; } })()`, false);
-      const persona = await ev('rpc("config.get",{session_id:S.active.sid,key:"personality"}).then(r=>JSON.stringify(r)).catch(e=>"ERR:"+e.message)');
-      dbg += ' PERSONA=' + String(persona).slice(0, 150);
+      dbg = await ev(`(function(){ try { return JSON.stringify({st: CALL && CALL.st, sub: window.__submits, dbg2: (window.__dbg2||[]).slice(0,10)}); } catch(e){ return 'ev err ' + e.message; } })()`, false);
+      const guard = await ev(`fetch('/?x='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>/CALL.tSent/.test(t))`);
+      dbg += ' GUARD_IN_SERVED_HTML=' + guard;
     }
-    ok('E3 agent replied and TTS started', dtSpeak >= 0, '+' + dtSpeak + 'ms to first audio' + (dbg ? ' STATE=' + String(dbg).slice(0, 400) : ''));
+    ok('E3 agent replied and TTS started', dtSpeak >= 0, '+' + dtSpeak + 'ms to first audio' + (dbg ? ' STATE=' + String(dbg).slice(0, 2200) : ''));
     const corr = await ev(`[...document.querySelectorAll('#callTranscript .cl.sys')].map(e=>e.textContent).filter(t=>/corrected/.test(t)).join('|')`);
     out.push(`INFO  whisper correction: ${corr ? corr.slice(0, 90) : 'none needed'}`);
     const dtBack = await wait('CALL && CALL.st === "listen"', 120000);
