@@ -1,0 +1,2185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hermes · LAN Chat</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237aa2ff'/%3E%3Cstop offset='.6' stop-color='%239a7aff'/%3E%3Cstop offset='1' stop-color='%2354c8a8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='19' font-weight='800' text-anchor='middle' fill='%230b1020'%3EH%3C/text%3E%3C/svg%3E">
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
+<link rel="stylesheet" href="/vendor/hljs.css">
+<style>
+:root{
+  --bg:#0d1117; --side:#10161f; --panel:#161d29; --panel2:#1b2432; --border:#232d3d;
+  --ink:#e6edf6; --muted:#93a1b5; --faint:#6b7a90;
+  --accent:#7aa2ff; --accent2:#5574cc; --glow:rgba(122,162,255,.14);
+  --user:#1d3a5c; --ok:#3fb37f; --warn:#e0a44c; --err:#e06868;
+  --mono:ui-monospace,'JetBrains Mono','Cascadia Code',Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:
+  radial-gradient(1100px 500px at 85% -10%, rgba(122,162,255,.07), transparent 60%),
+  radial-gradient(900px 600px at -10% 110%, rgba(63,179,127,.05), transparent 60%),
+  var(--bg);
+  color:var(--ink);font:15px/1.55 -apple-system,'Segoe UI',Inter,Roboto,sans-serif;
+  display:grid;grid-template-columns:310px 1fr;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#2a3546;border-radius:8px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ============ sidebar ============ */
+aside{background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;padding:16px 16px 12px}
+.brand .mark{width:30px;height:30px;border-radius:9px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--accent),#9a7aff 60%,#54c8a8);color:#0b1020;font-weight:800;font-size:16px;
+  box-shadow:0 0 18px var(--glow)}
+.brand h1{font-size:15px;margin:0;letter-spacing:.3px}
+.brand small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.newbtn{margin:4px 14px 12px;padding:10px 12px;border-radius:11px;font-weight:650;font-size:13.5px;
+  background:linear-gradient(160deg,rgba(122,162,255,.18),rgba(122,162,255,.07));
+  border:1px solid rgba(122,162,255,.35);color:var(--accent);
+  transition:.15s;display:flex;gap:8px;align-items:center;justify-content:center}
+.newbtn:hover{background:rgba(122,162,255,.24);box-shadow:0 0 14px var(--glow)}
+.searchbox{margin:0 14px 10px;position:relative}
+.archbtn{margin:0 14px 10px;padding:6px 10px;border-radius:8px;border:1px solid var(--bd,#2a3140);background:transparent;color:var(--mut,#8b98a9);font-size:12px;cursor:pointer;text-align:left;width:calc(100% - 28px)}
+.archbtn.on{border-color:#c9a227;color:#e8c96a;background:#c9a22714}
+.searchbox input{width:100%;padding:8px 10px 8px 30px;border-radius:10px;border:1px solid var(--border);
+  background:var(--panel);color:var(--ink);font-size:13px;outline:none}
+.searchbox input:focus{border-color:var(--accent2)}
+.searchbox svg{position:absolute;left:9px;top:8.5px;opacity:.5}
+.sesslist{flex:1;overflow-y:auto;padding:2px 8px 24px;min-height:0}
+.day{padding:10px 8px 4px;font-size:10.5px;font-weight:700;letter-spacing:.09em;color:var(--faint);text-transform:uppercase}
+.srow{width:100%;text-align:left;padding:9px 10px;border-radius:10px;display:block;border:1px solid transparent}
+.srow:hover{background:var(--panel)}
+.srow.on{background:var(--panel2);border-color:#2c3a52}
+.srow .t{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:6px;align-items:center}
+.srow .t .pin{color:var(--warn);font-size:11px;flex:none}
+.srow .p{color:var(--muted);font-size:11.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .m{color:var(--faint);font-size:10.5px;margin-top:2px;display:flex;gap:8px;align-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;display:inline-block;box-shadow:0 0 6px var(--ok)}
+.badge{border:1px solid var(--border);border-radius:999px;padding:0 6px;font-size:9.5px;color:var(--muted)}
+.badge.lan{color:var(--accent);border-color:rgba(122,162,255,.4)}
+.sidefoot{border-top:1px solid var(--border);padding:8px 14px;color:var(--faint);font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.statusdot{display:inline-flex;align-items:center;gap:6px}
+.statusdot i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.statusdot.ok i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.statusdot.warn i{background:var(--warn);box-shadow:0 0 6px var(--warn)}
+.statusdot.err i{background:var(--err)}
+
+/* ============ main ============ */
+main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.topbar{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--border);
+  background:rgba(13,17,23,.75);backdrop-filter:blur(8px);min-height:54px}
+.topbar .title{font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.topbar .meta{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44%}
+.iconbtn{padding:7px 10px;border-radius:9px;border:1px solid var(--border);background:var(--panel);font-size:12px;color:var(--muted);flex:none}
+.iconbtn:hover{color:var(--ink);border-color:var(--accent2)}
+.iconbtn.danger:hover{color:var(--err);border-color:var(--err)}
+.iconbtn.on{color:var(--accent);border-color:var(--accent2);background:rgba(122,162,255,.10)}
+
+#banner{display:none;padding:9px 18px;font-size:13px;background:rgba(224,164,76,.12);color:#f0c890;border-bottom:1px solid rgba(224,164,76,.3);align-items:center;gap:10px}
+#banner.show{display:flex}
+#banner button{margin-left:auto;text-decoration:underline;font-size:12px;color:#f0c890}
+
+#stream{flex:1;overflow-y:auto;padding:26px 0 10px;min-height:0;scroll-behavior:smooth}
+.empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);gap:14px;padding:20px;text-align:center}
+.empty .mark{width:64px;height:64px;border-radius:20px;font-size:34px;font-weight:800;display:grid;place-items:center;color:#0b1020;
+  background:linear-gradient(135deg,var(--accent),#9a7aff 60%,#54c8a8);box-shadow:0 0 40px var(--glow)}
+.empty h2{color:var(--ink);margin:0;font-size:20px}
+.empty .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:560px}
+.empty .chip{border:1px solid var(--border);border-radius:999px;padding:7px 14px;font-size:12.5px;color:var(--muted);background:var(--panel)}
+.empty .chip:hover{border-color:var(--accent2);color:var(--ink)}
+
+.msg{max-width:860px;margin:0 auto 18px;padding:0 24px;display:flex;gap:12px}
+.msg .avatar{width:28px;height:28px;border-radius:8px;flex:none;display:grid;place-items:center;font-size:12px;font-weight:800;margin-top:2px}
+.msg.user .avatar{background:var(--user);color:#9fc3ff}
+.msg.assistant .avatar{background:linear-gradient(135deg,var(--accent),#9a7aff 60%,#54c8a8);color:#0b1020}
+.msg .bubble{min-width:0;flex:1}
+.msg .who{font-size:11px;color:var(--faint);font-weight:700;letter-spacing:.05em;text-transform:uppercase;margin-bottom:3px}
+.msg.user .who{color:#7ea6d9}
+.body{font-size:14.6px;overflow-wrap:break-word}
+.body p:first-child{margin-top:0}.body p:last-child{margin-bottom:0}
+.body pre{background:#0a0f16;border:1px solid var(--border);border-radius:10px;padding:12px 14px;overflow-x:auto;font:12.6px/1.5 var(--mono)}
+.codewrap{position:relative;margin:10px 0}
+.codewrap pre{margin:0}
+.codewrap .hljs{background:transparent;padding:0;display:block;color:inherit}
+.copybtn,.copyone{border:1px solid var(--border);background:var(--panel);color:var(--faint);border-radius:7px;cursor:pointer;font:10.5px/1 var(--mono);padding:4px 7px;transition:color .12s,border-color .12s}
+.copybtn{position:absolute;top:7px;right:7px;opacity:0}
+.codewrap:hover .copybtn,.copybtn.done{opacity:1}
+.copybtn:hover,.copyone:hover{color:var(--ink);border-color:var(--accent2)}
+.copybtn.done{color:#3fb950;border-color:#3fb950}
+.msg .who{display:flex;align-items:center;gap:8px}
+.copyone{margin-left:auto;opacity:0}
+.msg:hover .copyone{opacity:1}
+.copyone.done{opacity:1;color:#3fb950;border-color:#3fb950}
+.speakone{margin-left:8px;opacity:0}
+.msg:hover .speakone{opacity:1}
+.speakone.busy{opacity:1;color:#3fb950;border-color:#3fb950}
+@media (pointer:coarse){.speakone{opacity:.85}}
+.cwrap{position:relative}
+.iconbtn.rec{color:#ff7b7b;border-color:#e5484d}
+#voiceLayer{position:absolute;inset:0;z-index:30;border-radius:14px;background:linear-gradient(165deg,rgba(28,33,40,.97),rgba(13,17,23,.99));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:14px 12px}
+#voiceLayer[hidden]{display:none}
+.vorb{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#ff8a8a,#e5484d);display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;animation:vulse 1.5s infinite}
+@keyframes vulse{0%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}70%{box-shadow:0 0 0 20px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
+#voiceLive{min-height:19px;font-size:13.5px;color:var(--muted);text-align:center;max-width:92%;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#voiceWave{width:92%;height:44px;opacity:.95}
+.voctrls{display:flex;align-items:center;gap:10px}
+.vpill{border:1px solid var(--border);background:var(--bg);color:var(--muted);border-radius:999px;padding:9px 18px;font-size:13px;cursor:pointer;touch-action:manipulation}
+#voiceCancel{padding:9px 13px}
+#voiceDone{background:linear-gradient(135deg,var(--accent),var(--accent2));border:0;color:#fff;font-weight:650;padding:9px 22px}
+#voiceAuto{font-size:11px;padding:7px 12px;color:var(--faint)}
+#voiceAuto.on{color:#3fb950;border-color:#3fb950}
+/* ---- call mode (two-way voice) ---- */
+#callLayer{position:fixed;inset:0;z-index:90;background:radial-gradient(130% 100% at 50% 0%,rgba(23,29,41,.98),rgba(9,12,20,.99));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 16px}
+#callLayer[hidden]{display:none}
+#callStatus{font-size:16.5px;font-weight:650;color:var(--ink)}
+#callRing{width:148px;height:148px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--border);transition:border-color .25s}
+#callDot{width:88px;height:88px;border-radius:50%;background:var(--panel2);transform:scale(calc(1 + var(--lvl,0)*.20));transition:background .25s}
+#callLayer[data-st=listen] #callRing{border-color:#f0546d}
+#callLayer[data-st=listen] #callDot{background:#f0546d}
+#callLayer[data-st=transcribe] #callDot{background:var(--accent)}
+#callLayer[data-st=think] #callRing{border-color:var(--accent)}
+#callLayer[data-st=think] #callDot{background:var(--accent);animation:cpulse 1s infinite}
+#callLayer[data-st=speak] #callRing{border-color:#3fb950}
+#callLayer[data-st=speak] #callDot{background:#3fb950}
+#callLayer[data-st=muted] #callDot{background:var(--border)}
+@keyframes cpulse{0%{box-shadow:0 0 0 0 rgba(122,162,255,.4)}70%{box-shadow:0 0 0 24px rgba(122,162,255,0)}100%{box-shadow:0 0 0 0 rgba(122,162,255,0)}}
+#callTranscript{width:min(430px,94vw);max-height:30vh;overflow:auto;font-size:13.5px;color:var(--muted);text-align:center;display:flex;flex-direction:column;gap:6px}
+#callTranscript .cl.you{color:var(--ink)}
+#callTranscript .cl.sys{color:var(--faint);font-size:12px}
+.callctrls{display:flex;gap:16px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.callctrls button{width:64px;height:64px;border-radius:50%;border:1px solid var(--border);background:var(--panel);color:var(--ink);font-size:22px}
+.callctrls button.off{opacity:.45}
+#callEnd{background:linear-gradient(135deg,#f0546d,#c2334f)!important;border:0!important;color:#fff!important;font-size:14px!important;font-weight:700}
+#callHint{font-size:12px;color:var(--faint);text-align:center}
+.body code{font:12.8px var(--mono);background:rgba(122,162,255,.1);padding:1.5px 5px;border-radius:5px}
+.body pre code{background:none;padding:0}
+.body table{border-collapse:collapse;font-size:13px}
+.body th,.body td{border:1px solid var(--border);padding:5px 10px}
+.body blockquote{border-left:3px solid var(--accent2);margin:8px 0;padding:2px 12px;color:var(--muted)}
+.msg.user .body{color:#d7e6fa}
+.tools{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tgrp{border:1px solid var(--border);border-radius:9px;background:rgba(255,255,255,.02);font-size:12px;overflow:hidden}
+.tgrp>summary{padding:6px 11px;cursor:pointer;color:var(--muted);list-style:none;display:flex;gap:8px;align-items:center;min-width:0}
+.tgrp>summary::before{content:'▸';font-size:10px;transition:.15s;flex:none}
+.tgrp[open]>summary::before{transform:rotate(90deg)}
+.tgrp .tn{color:var(--muted);white-space:nowrap;font-family:var(--mono);font-size:11.5px}
+.tgrp .tsub{color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;text-align:right}
+.tgrp .tbody{padding:5px 10px 8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:2px}
+.tool{border:1px solid var(--border);border-radius:9px;background:rgba(255,255,255,.02);font-size:12px;overflow:hidden}
+.tgrp .tool{border:none;border-radius:0;background:transparent}
+.tgrp .tool summary{padding:3px 4px}
+.tool summary{padding:6px 11px;cursor:pointer;color:var(--muted);list-style:none;display:flex;gap:8px;align-items:center}
+.tool summary::before{content:'▸';font-size:10px;transition:.15s}
+.tool[open] summary::before{transform:rotate(90deg)}
+.tool .name{color:var(--accent);font-family:var(--mono);font-size:11.5px}
+.tool .arg{color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+.tool .out{padding:8px 12px;border-top:1px solid var(--border);font:11.8px/1.5 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:260px;overflow-y:auto}
+.tool.running .name::after{content:' ⋯';color:var(--warn)}
+.msg.sys{justify-content:center;padding:0 24px}
+.msg.sys span{font-size:11.5px;color:var(--err);background:rgba(224,104,104,.08);border:1px solid rgba(224,104,104,.25);padding:4px 12px;border-radius:999px}
+.msg.sys .lease{display:flex;flex-direction:column;align-items:center;gap:7px;max-width:520px;text-align:center}
+.msg.sys .lease span{white-space:normal}
+.forkbtn{font:inherit;font-size:12px;font-weight:600;color:var(--accent);background:rgba(96,165,250,.10);border:1px solid rgba(96,165,250,.35);padding:6px 14px;border-radius:999px;cursor:pointer}
+.forkbtn:hover{background:rgba(96,165,250,.18)}
+#attachRow{display:none;gap:8px;flex-wrap:wrap;padding:8px 16px 0;max-width:900px;margin:0 auto;width:100%}
+#attachRow.show{display:flex}
+.attchip{position:relative;display:flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:5px 26px 5px 6px;font-size:11.5px;color:var(--muted);max-width:230px}
+.attchip img{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--border)}
+.attchip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attchip .x{position:absolute;right:6px;top:50%;transform:translateY(-50%);cursor:pointer;color:var(--faint);font-weight:700;padding:2px 4px}
+.attchip .x:hover{color:var(--err)}
+.attchip.uploading{opacity:.55}
+.attchip .ic{width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:19px;background:var(--bg);border:1px solid var(--border);border-radius:6px;flex:none}
+#attachWrap{position:relative}
+#attachMenu{position:absolute;bottom:46px;left:0;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:6px;display:flex;flex-direction:column;min-width:160px;z-index:30;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+#attachMenu[hidden]{display:none}
+#attachMenu button{background:none;border:0;color:var(--ink);text-align:left;padding:10px 12px;border-radius:8px;font:inherit;font-size:13.5px;cursor:pointer}
+#attachMenu button:hover{background:var(--panel2)}
+.think{border:1px solid var(--border);border-radius:9px;background:rgba(154,122,255,.05);margin:0 0 8px;overflow:hidden}
+.think summary{padding:6px 11px;cursor:pointer;color:#a08ddb;font-size:12px;list-style:none;display:flex;gap:8px;align-items:center}
+.think summary::before{content:'▸';font-size:10px;transition:.15s}
+.think[open] summary::before{transform:rotate(90deg)}
+.think .tk{padding:6px 12px 9px;border-top:1px solid var(--border);color:var(--muted);font-size:12.6px;line-height:1.6;white-space:pre-wrap;max-height:280px;overflow-y:auto;font-style:italic}
+.dots{letter-spacing:2px;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+.tray{border-top:1px solid var(--border);background:rgba(16,22,31,.92);backdrop-filter:blur(8px);max-height:34%;overflow-y:auto;padding:6px 14px 8px;display:none}
+.tray.show{display:block}
+.tray-h{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:4px 2px 6px;display:flex;align-items:center;gap:8px}
+.sub{border:1px solid var(--border);border-radius:10px;background:var(--panel);margin-bottom:6px;overflow:hidden}
+.sub-h{display:flex;align-items:center;gap:8px;padding:7px 11px;font-size:12.5px}
+.sub-h .dot{width:8px;height:8px}
+.sub.run .dot{background:var(--warn);box-shadow:0 0 6px var(--warn);animation:pulse 1.4s infinite}
+.sub.done .dot{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.sub.fail .dot{background:var(--err);box-shadow:0 0 6px var(--err)}
+.sub .g{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.sub .st{color:var(--muted);font-size:11px;white-space:nowrap}
+.sub button{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:7px;padding:2px 8px;flex:none}
+.sub button:hover{color:var(--err);border-color:var(--err)}
+.sub .body{padding:6px 11px 9px;border-top:1px solid var(--border);font:11.6px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:180px;overflow-y:auto}
+.modelpick{position:relative;flex:none}
+.modelpick select{appearance:none;background:var(--panel);border:1px solid var(--border);color:var(--accent);
+  font-size:12px;border-radius:9px;padding:6px 26px 6px 10px;outline:none;cursor:pointer;max-width:190px}
+.modelpick select:focus{border-color:var(--accent2)}
+.modelpick::after{content:'▾';position:absolute;right:9px;top:6.5px;color:var(--muted);pointer-events:none;font-size:11px}
+.caret{display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:-2px;border-radius:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+
+.composer{padding:10px 24px 18px;max-width:908px;margin:0 auto;width:100%}
+.cwrap{border:1px solid var(--border);border-radius:16px;background:var(--panel);transition:border-color .15s, box-shadow .15s}
+.cwrap:focus-within{border-color:var(--accent2);box-shadow:0 0 0 3px rgba(122,162,255,.10)}
+textarea{width:100%;background:none;border:0;outline:none;resize:none;color:var(--ink);
+  font:14.5px/1.5 inherit;padding:13px 15px 4px;max-height:220px;display:block}
+.cbar{display:flex;align-items:center;gap:10px;padding:6px 10px 8px 14px;color:var(--faint);font-size:11px}
+.cbar .hint{flex:1}
+.sendbtn{width:34px;height:34px;border-radius:10px;background:linear-gradient(160deg,var(--accent),var(--accent2));color:#0b1020;
+  display:grid;place-items:center;font-size:15px;font-weight:800;flex:none;transition:.15s}
+.sendbtn:disabled{opacity:.35;cursor:default}
+.sendbtn:not(:disabled):hover{box-shadow:0 0 16px var(--glow)}
+.stopbtn{padding:6px 12px;border-radius:9px;border:1px solid var(--err);color:var(--err);font-size:12px;background:rgba(224,104,104,.08)}
+
+/* modal */
+dialog{border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--ink);padding:22px 24px;
+  box-shadow:0 24px 80px rgba(0,0,0,.55);max-width:360px;width:100%}
+dialog::backdrop{background:rgba(5,8,14,.7);backdrop-filter:blur(3px)}
+dialog h3{margin:0 0 4px;font-size:16px}
+dialog p{margin:0 0 14px;color:var(--muted);font-size:12.5px}
+dialog input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--ink);outline:none;font-size:14px;margin-bottom:10px}
+dialog input:focus{border-color:var(--accent2)}
+dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.primary{padding:8px 16px;border-radius:10px;background:linear-gradient(160deg,var(--accent),var(--accent2));color:#0b1020;font-weight:700;font-size:13px}
+.ghost{padding:8px 14px;border-radius:10px;border:1px solid var(--border);color:var(--muted);font-size:13px}
+.ghost:hover{color:var(--ink)}
+a{color:var(--accent)}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.menubtn{display:none}
+.scrim{position:fixed;inset:0;background:rgba(5,8,14,.55);backdrop-filter:blur(2px);z-index:4;
+  opacity:0;pointer-events:none;transition:opacity .2s}
+@media (max-width:780px),(pointer:coarse) and (max-width:900px){
+  html,body{height:100%;height:100dvh}
+  body{grid-template-columns:1fr}
+  .menubtn{display:grid;place-items:center}
+  aside{position:fixed;top:0;bottom:0;left:0;width:min(320px,87vw);z-index:5;
+    transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}
+  body.nav aside{transform:none;box-shadow:24px 0 60px rgba(0,0,0,.5)}
+  body.nav .scrim{opacity:1;pointer-events:auto}
+  .topbar .meta{display:none}
+  .msg{padding:0 12px;margin-bottom:14px}
+  .composer{padding:8px 10px calc(12px + env(safe-area-inset-bottom))}
+  textarea{font-size:16px}               /* >=16px stops iOS focus-zoom */
+  .iconbtn{min-height:38px}
+  .srow{min-height:48px}                 /* comfortable tap targets */
+  .newbtn{min-height:44px}
+  .searchbox input{padding-block:10px}
+  .sendbtn{width:40px;height:40px}
+}
+  .toast{position:fixed;left:50%;bottom:78px;transform:translateX(-50%) translateY(10px);background:#1c2330;color:#e8ecf3;padding:10px 16px;border-radius:10px;border:1px solid #2c3648;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:2147483000;max-width:82vw;text-align:center}
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <div class="mark">H</div>
+    <div><h1>Hermes <small>LAN chat</small></h1></div>
+  </div>
+  <button class="newbtn" id="btnNew"><span style="font-size:15px">＋</span> New session</button>
+  <div class="searchbox">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" placeholder="Search all sessions…" autocomplete="off">
+  </div>
+  <button class="archbtn" id="archBtn" title="Show archived chats (they are hidden from the list)">🗄 <span id="archN"></span>archived</button>
+  <div class="sesslist" id="sesslist"></div>
+  <div class="sidefoot">
+    <span class="statusdot" id="statusdot"><i></i><span id="statusTxt">connecting…</span></span>
+    <span id="modelTag"></span>
+  </div>
+</aside>
+
+<main>
+  <div class="scrim" id="scrim"></div>
+  <div class="topbar">
+    <button class="iconbtn menubtn" id="btnMenu" title="Sessions">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <div class="title" id="topTitle">New session</div>
+    <div class="meta" id="topMeta"></div>
+    <div class="modelpick" title="Session model"><select id="modelSel">
+      <option value="qwen3.8-27b-local">Maple (local)</option>
+      <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash · nano-gpt</option>
+      <option value="qwen4-max-preview">Qwen4 Max Preview · Alibaba</option>
+      <option value="deepseek-v4.1-flash-1017">DeepSeek V4.1 Flash 1017 · Alibaba</option>
+    </select></div>
+    <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
+    <button class="iconbtn" id="btnSpeak" title="Auto-speak replies">🔊</button>
+    <button class="iconbtn" id="btnRename" style="display:none" title="Rename">✎ rename</button>
+    <button class="iconbtn" id="btnPin" style="display:none" title="Pin / unpin">📌</button>
+    <button class="iconbtn danger" id="btnDel" style="display:none" title="Delete session">🗑</button>
+  </div>
+  <div id="banner"><span id="bannerTxt"></span><button id="bannerAct">Sign in</button></div>
+  <div id="stream"></div>
+  <div class="tray" id="tray"></div>
+  <div class="composer">
+    <div class="cwrap">
+      <div id="voiceLayer" hidden>
+        <div class="vorb">🎙️</div>
+        <div id="voiceLive">Listening…</div>
+        <canvas id="voiceWave"></canvas>
+        <div class="voctrls">
+          <button class="vpill" id="voiceCancel" title="Discard">✕</button>
+          <button class="vpill" id="voiceDone" title="Stop and use transcript">✓ Done</button>
+          <button class="vpill" id="voiceAuto" title="Send automatically after dictation">auto-send</button>
+          <button class="vpill" id="voiceHF" title="Hands-free voice chat: listens again after each spoken reply">hands-free</button>
+        </div>
+      </div>
+      <div id="attachRow"></div>
+      <textarea id="input" rows="1" placeholder="Message Hermes…  (Enter to send, 📎 attach or Ctrl+V)"></textarea>
+      <div class="cbar">
+        <span class="hint" id="turnHint"></span>
+        <button class="iconbtn" id="btnMic" title="Voice input — talk to Hermes">🎙️</button>
+        <button class="iconbtn" id="btnCall" title="Voice call — two-way talk with Hermes (needs https)">📞</button>
+        <div id="attachWrap">
+          <button class="iconbtn" id="btnAttach" title="Attach photo or file">📎</button>
+          <div id="attachMenu" hidden>
+            <button data-pick="photoPick">🖼️ Photo</button>
+            <button data-pick="camPick" id="miCam">📷 Camera</button>
+            <button data-pick="filePick">📄 File…</button>
+          </div>
+          <input type="file" id="filePick" multiple hidden>
+          <input type="file" id="photoPick" accept="image/*" multiple hidden>
+          <input type="file" id="camPick" accept="image/*" capture="environment" hidden>
+        </div>
+        <button class="stopbtn" id="btnStop" style="display:none">■ Stop</button>
+        <button class="sendbtn" id="btnSend" disabled title="Send">➤</button>
+      </div>
+    </div>
+  </div>
+  <div id="callLayer" hidden data-st="warm">
+    <div id="callStatus">Warming up…</div>
+    <div id="callRing"><div id="callDot"></div></div>
+    <div id="callTranscript"></div>
+    <div class="callctrls">
+      <button id="callMute" title="Mute microphone">🎙️</button>
+      <button id="callThink" title="Fast mode: thinking off for lowest latency (tap for deeper reasoning)">⚡</button>
+      <button id="callEnd" title="End the call">End</button>
+      <button id="callSpk" title="Speak replies on/off">🔊</button>
+    </div>
+    <div id="callHint">Barge-in built in — talk while Hermes speaks and it stops.</div>
+  </div>
+</main>
+
+<dialog id="loginBox">
+  <h3>Backend sign-in</h3>
+  <p>Enter your Hermes dashboard credentials (stored in the LAN proxy, never in this browser).</p>
+  <input id="loginUser" placeholder="username" autocomplete="username">
+  <input id="loginPass" type="password" placeholder="password" autocomplete="current-password">
+  <div class="row"><button class="ghost" id="loginCancel">Cancel</button><button class="primary" id="loginGo">Sign in</button></div>
+</dialog>
+
+<script>
+'use strict';
+/* ============================ state ============================ */
+const APP_BUILD = (document.querySelector('meta[name="app-build"]') || {}).content || '';
+const S = {
+  ws: null, wsReady: false, reqId: 0, pending: new Map(),
+  sessions: [], active: null,          // active = {sid(runtime), key(stored), title, pinned}
+  lastSend: '',                        // text cleared from composer by the most recent send
+  attachments: [],                     // queued images {name,b64,dataUrl,path?} mirroring the gateway queue on attachSid
+  attachSid: null,                     // runtime sid whose attached_images queue == attachments
+  sentAttachments: [],
+  mySids: new Set(),                   // runtime session ids live on THIS ws
+  myKeys: new Set(),                   // stored keys opened on THIS ws
+  streaming: false, liveMsg: null, viewGen: 0,
+  wsGen: 0,
+  leaseFork: null,                     // {key,sid,text,at}: lease refusal armed an auto-fork
+  subs: new Map(),                     // subagent_id -> row {goal,status,model,tools,lastTool,depth}
+  failedSubs: [],
+  thinkOn: localStorage.getItem('lanthink') !== '0',
+};
+const MODELS = {
+  // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
+  // model id, so a dead :8180 silently reroutes the session to metered OpenRouter.
+  // Display name for the local entry is "Maple (local)" (11-14 user rename); the
+  // underlying alias qwen3.8-27b-local is unchanged.
+  'qwen3.8-27b-local':  'qwen3.8-27b-local',
+  'z-ai/glm-5.3-flash': 'z-ai/glm-5.3-flash --provider nano-gpt',
+  // Alibaba Token Plan lane (local bridge :8757, night-rate gate handled bridge-side)
+  'qwen4-max-preview':           'qwen4-max-preview --provider alibaba-token-plan',
+  'deepseek-v4.1-flash-1017':    'deepseek-v4.1-flash-1017 --provider alibaba-token-plan',
+};
+function matchModel(m) {
+  m = String(m || '').toLowerCase();
+  if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
+  if (m.includes('qwen4-max')) return 'qwen4-max-preview';
+  if (m.includes('v4.1-flash-1017')) return 'deepseek-v4.1-flash-1017';
+  if (/qwen3[.-]?8-27b|qwen4exp/.test(m)) return 'qwen3.8-27b-local';
+  return null;
+}
+const $ = (id) => document.getElementById(id);
+const stream = $('stream');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+if (window.marked) { marked.setOptions({ breaks: true, gfm: true }); }
+
+function mdToHtml(text) {
+  let html;
+  if (!window.marked) html = esc(text).replace(/\n/g, '<br>');
+  else { try { html = marked.parse(String(text ?? '')); } catch { html = esc(text).replace(/\n/g, '<br>'); } }
+  // syntax highlighting (string-level, like the copy buttons: survives every
+  // streaming re-render and the history replay path)
+  if (window.hljs) {
+    const ta = document.createElement('textarea');
+    const unesc = (s) => { ta.innerHTML = s; return ta.value; };
+    html = html.replace(/<pre><code(?:\s+class="([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g, (m, cls, inner) => {
+      cls = cls || '';
+      const lang = (cls.match(/language-([\w+-]+)/) || [])[1];
+      try {
+        const code = unesc(inner);
+        if (code.length > 60000) throw 0;                       // big blocks stay plain (streaming cost)
+        const h = (lang && hljs.getLanguage(lang))
+          ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+          : (lang && code.length < 5000) ? hljs.highlightAuto(code).value
+          : null;
+        if (h) return `<pre><code class="hljs ${cls}">${h}</code></pre>`;
+      } catch {}
+      return `<pre><code${cls ? ` class="${cls}"` : ''}>${inner}</code></pre>`;
+    });
+  }
+  // per-code-block copy button (string-level: survives every streaming re-render)
+  return html.replace(/<pre>([\s\S]*?)<\/pre>/g,
+    (m, inner) => `<div class="codewrap"><button class="copybtn" title="Copy code">⧉</button><pre>${inner}</pre></div>`);
+}
+
+/* copy helper: navigator.clipboard is https/localhost-only — LAN http needs
+ * the textarea+execCommand fallback. Same button used for code and messages. */
+async function copyText(txt, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(txt); ok = true; }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  if (btn) {
+    const old = btn.textContent;
+    btn.textContent = ok ? '✓' : '✕'; btn.classList.add('done');
+    setTimeout(() => { btn.textContent = old; btn.classList.remove('done'); }, 1200);
+  }
+}
+// delegated: bodies get innerHTML-replaced every stream delta; the listener outlives them
+stream.addEventListener('click', (e) => {
+  const cb = e.target.closest('.copybtn');
+  if (cb) { const pre = cb.parentElement.querySelector('pre'); if (pre) copyText(pre.innerText, cb); return; }
+  const sp = e.target.closest('.speakone');
+  if (sp) { const nd = sp.closest('.msg'); speakText(nd._raw || '', sp); return; }
+  const cm = e.target.closest('.copyone');
+  if (cm) {
+    const body = cm.closest('.bubble').querySelector('.body');
+    if (!body) return;
+    // innerText includes the copy glyph (it lives in .body) — hide chrome during read
+    const chrome = body.querySelectorAll('.copybtn,.caret,.tools');
+    chrome.forEach(n => n.style.display = 'none');
+    const txt = body.innerText;
+    chrome.forEach(n => n.style.display = '');
+    copyText(txt, cm);
+  }
+});
+
+/* ============================ WS + RPC ============================ */
+function setStatus(kind, txt) {
+  const d = $('statusdot'); d.className = 'statusdot ' + kind; $('statusTxt').textContent = txt;
+}
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  S.ws = ws; S.wsGen++; const gen = S.wsGen;
+  ws.onopen = () => { /* wait for gateway.ready / proxy_event */ };
+  ws.onmessage = (ev) => { try { handleFrame(JSON.parse(ev.data), gen); } catch (e) { console.warn(e); } };
+  ws.onclose = () => {
+    if (gen !== S.wsGen) return;
+    S.wsReady = false; finishStream(true);
+    S.mySids.clear(); S.myKeys.clear(); S.subs.clear(); S.failedSubs = []; renderTray();
+    for (const [, p] of S.pending) { clearTimeout(p.timer); p.reject(new Error('gateway socket closed')); }
+    S.pending.clear();
+    setStatus('warn', 'reconnecting…');
+    setTimeout(() => { if (S.wsGen === gen && (S.ws?.readyState ?? 3) > 1) connectWS(); }, 2500);
+  };
+}
+function rpc(method, params = {}, timeoutMs = 60000) {
+  return new Promise((resolve, reject) => {
+    if (!S.ws || S.ws.readyState !== 1) return reject(new Error('gateway offline'));
+    const id = 'lc' + (++S.reqId);
+    S.pending.set(id, { resolve, reject, timer: setTimeout(() => {
+      if (S.pending.delete(id)) reject(new Error(method + ' timed out'));
+    }, timeoutMs) });
+    S.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+  });
+}
+function handleFrame(m, gen) {
+  if (gen !== S.wsGen) return;
+  if (m.proxy_event) {
+    if (m.proxy_event === 'backend_connected' || m.proxy_event === 'backend_reconnected') { /* wait for gateway.ready */ }
+    else if (m.proxy_event === 'reconnecting') setStatus('warn', `backend reconnect in ${Math.round(m.delay_ms/1000)}s`);
+    else if (m.proxy_event === 'auth_failed') { setStatus('err', 'backend sign-in needed'); $('banner').classList.add('show'); $('bannerTxt').textContent = 'Backend credentials needed: ' + m.detail; }
+    else if (m.proxy_event === 'backend_closed') setStatus('warn', 'backend closed socket');
+    return;
+  }
+  if (m.method === 'event' && m.params) return handleEvent(m.params);
+  if (m.id && S.pending.has(m.id)) {
+    const p = S.pending.get(m.id); clearTimeout(p.timer); S.pending.delete(m.id);
+    if (m.error) p.reject(new Error(m.error.message || JSON.stringify(m.error)));
+    else p.resolve(m.result);
+  }
+}
+
+/* ============================ events ============================ */
+function handleEvent(ev) {
+  const type = ev.type || '';
+  if (type === 'gateway.ready') {
+    S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
+    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); return;
+  }
+  if (type === 'sessions.changed') { loadSessions(); return; }
+  const sid = ev.session_id;
+  // RENDER LEAK GUARD: the gateway broadcasts events for EVERY session this
+  // socket has attached (S.mySids), including desktop/other-window sessions
+  // streaming in the background. Only the session currently on screen may
+  // paint; anything else just marks the sidebar dirty. (This is the
+  // "thinking from another session shows up in the wrong chat" leak.)
+  const isActive = !!(sid && S.active && sid === S.active.sid);
+  if (type === 'session.title') {
+    const t = ev.payload?.title;
+    if (t && (sid === S.active?.key || S.mySids.has(sid))) {
+      if (isActive || sid === S.active?.key) { setTopTitle(t); if (S.active) S.active.title = t; }
+      sessionsDirty();
+    }
+    return;
+  }
+  if (!isMySession(sid)) return;
+  if (!isActive) {
+    if (type === 'message.complete' || type === 'error' || type === 'subagent.complete'
+        || type === 'subagent.failed' || type === 'session.info') sessionsDirty();
+    return;
+  }
+
+  if (type === 'message.start') { startAssistant(); }
+  else if (type === 'message.delta') { appendDelta(ev.payload?.text ?? ''); }
+  else if (type === 'message.complete') {
+    const p = ev.payload || {};
+    if (p.text) {
+      if (!S.liveMsg) startAssistant();
+      const text = String(p.text);
+      if (text.length >= (S.liveMsg.raw?.length ?? 0)) { S.liveMsg.raw = text; renderAssistant(); }
+    }
+    finishStream(false);
+  }
+  else if (type === 'reasoning.delta') { appendThinking(ev.payload?.text ?? ''); }
+  else if (type === 'tool.start') { addTool(ev.payload); }
+  else if (type === 'tool.complete') { completeTool(ev.payload); }
+  else if (type.startsWith('subagent.')) { handleSubEvent(type, ev.payload); }
+  else if (type === 'session.info') { applySessionInfo(ev.payload); }
+  else if (type === 'error') {
+    finishStream(false);
+    leaseBubble(ev.payload?.message || 'agent error');
+  }
+  else if (type === 'session.usage' || type === 'notice' || type === 'display.lease' || type === 'reasoning.available') { /* silent */ }
+}
+function isMySession(rtSid) {
+  return !!(rtSid && (S.mySids.has(rtSid) || (S.active && rtSid === S.active.sid)));
+}
+let _sdTimer = null;
+function sessionsDirty() { clearTimeout(_sdTimer); _sdTimer = setTimeout(loadSessions, 1200); }
+
+/* ============================ rendering ============================ */
+function scrollDown() { stream.scrollTop = stream.scrollHeight; }
+function nearBottom() { return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 140; }
+function setTopTitle(t) { $('topTitle').textContent = t || 'New session'; }
+function startAssistant() {
+  if (S.liveMsg) return;
+  clearEmpty();
+  const { node } = msgNode('assistant', '');
+  S.liveMsg = { node, raw: '', tools: null, think: '' };
+  S.streaming = true; $('turnHint').textContent = 'Hermes is thinking…';
+  $('btnStop').style.display = '';
+  stream.appendChild(node); scrollDown();
+}
+function msgNode(role, text) {
+  const wrap = document.createElement('div'); wrap.className = 'msg ' + role;
+  wrap.innerHTML = `<div class="avatar">${role === 'user' ? 'Y' : 'H'}</div>
+    <div class="bubble"><div class="who">${role === 'user' ? 'You' : 'Hermes'}</div>
+    <div class="body"></div><div class="tools"></div></div>`;
+  const who = wrap.querySelector('.who');
+  if (role === 'assistant') { const sp = document.createElement('button'); sp.className = 'speakone'; sp.title = 'Read aloud'; sp.textContent = '🔊'; who.appendChild(sp); }
+  const cp = document.createElement('button'); cp.className = 'copyone'; cp.title = 'Copy message'; cp.textContent = '⧉ copy'; who.appendChild(cp);
+  wrap._raw = text || '';
+  const body = wrap.querySelector('.body');
+  if (role === 'user') body.innerHTML = esc(text).replace(/\n/g, '<br>');
+  else body.innerHTML = mdToHtml(text) || '<span class="caret"></span>';
+  return { node: wrap, body };
+}
+function appendDelta(t) {
+  if (!t) return;
+  callFeed(t);
+  if (!S.liveMsg) startAssistant();
+  S.liveMsg.raw = (S.liveMsg.raw || '') + t;
+  if (nearBottom()) { renderAssistant(); scrollDown(); } else renderAssistant();
+}
+let renderRaf = null;
+function renderAssistant() {
+  if (!S.liveMsg) return;
+  if (renderRaf) return;
+  renderRaf = requestAnimationFrame(() => {
+    renderRaf = null; if (!S.liveMsg) return;
+    S.liveMsg.node.querySelector('.body').innerHTML = mdToHtml(S.liveMsg.raw) + '<span class="caret"></span>';
+  });
+}
+function finishStream(silent) {
+  S.streaming = false; $('turnHint').textContent = ''; $('btnStop').style.display = 'none';
+  if (S.liveMsg) {
+    const body = S.liveMsg.node.querySelector('.body');
+    const caret = body.querySelector('.caret'); if (caret) caret.remove();
+    if (!S.liveMsg.raw) body.innerHTML = '<i style="color:var(--faint)">(no text reply)</i>';
+    else body.innerHTML = mdToHtml(S.liveMsg.raw);
+    S.liveMsg.node._raw = S.liveMsg.raw || '';
+    const th = S.liveMsg.node.querySelector('.think');
+    if (th) { th.open = false; const t = (S.liveMsg.think || '').length;
+      th.querySelector('summary').innerHTML = '💭 thought process <span style="color:var(--faint)">' + (t ? t + ' chars' : 'empty') + '</span>'; }
+    if (CALL) callTurnDone(!!silent, S.liveMsg.raw || '');
+    else if (S.liveMsg.raw && !silent && (S.autoSpeak || vHf)) speakText(S.liveMsg.raw, S.liveMsg.node.querySelector('.speakone'));
+    else if (vHf && !silent) hfResume();
+    S.liveMsg = null;
+  }
+}
+function appendThinking(t) {
+  if (!t || !S.thinkOn) return;
+  if (!S.liveMsg) startAssistant();
+  const m = S.liveMsg;
+  m.think = (m.think || '') + t;
+  if (m.think.length > 24000) m.think = '…' + m.think.slice(-20000);
+  let det = m.node.querySelector('.think');
+  if (!det) {
+    det = document.createElement('details'); det.className = 'think'; det.open = true;
+    det.innerHTML = '<summary>💭 <span class="dots">●●●</span>&nbsp;thinking…</summary><div class="tk"></div>';
+    m.node.querySelector('.bubble').insertBefore(det, m.node.querySelector('.body'));
+  }
+  det.querySelector('.tk').textContent = m.think;
+  if (det.open) det.querySelector('.tk').scrollTop = 1e9;
+  if (nearBottom()) scrollDown();
+}
+function toolsGroup(create) {
+  const box = S.liveMsg.node.querySelector('.tools');
+  let g = box.querySelector(':scope > .tgrp');
+  if (!g && create) {
+    g = document.createElement('details'); g.className = 'tgrp'; g.open = false;
+    g.innerHTML = '<summary><span class="tn">⚙ 0 tool calls</span><span class="tsub"></span></summary><div class="tbody"></div>';
+    box.appendChild(g);
+  }
+  return g;
+}
+function updateGroupSummary(g) {
+  const rows = [...g.querySelectorAll('.tool')];
+  const run = rows.filter((d) => d.classList.contains('running')).length;
+  g.querySelector('.tn').textContent = `⚙ ${rows.length} tool call${rows.length === 1 ? '' : 's'}` + (run ? ` · ${run} running…` : '');
+  const last = rows[rows.length - 1];
+  g.querySelector('.tsub').textContent = last ? (last.querySelector('.name') || {}).textContent || '' : '';
+}
+function addTool(p) {
+  if (!S.liveMsg) startAssistant();
+  const g = toolsGroup(true);
+  const det = document.createElement('details'); det.className = 'tool running'; det.open = false;
+  const args = p?.args ? JSON.stringify(p.args) : '';
+  det.innerHTML = `<summary><span class="name">${esc(p?.name || 'tool')}</span><span class="arg">${esc(args.slice(0, 90))}</span></summary>
+    <div class="out">running…</div>`;
+  det.dataset.toolId = p?.id || '';
+  g.querySelector('.tbody').appendChild(det);
+  updateGroupSummary(g); if (nearBottom()) scrollDown();
+}
+function completeTool(p) {
+  if (!S.liveMsg) return;
+  const g = toolsGroup(false); if (!g) return;
+  const box = g.querySelector('.tbody');
+  let det = [...box.children].reverse().find(d => d.dataset.toolId === (p?.id ?? '') && d.classList.contains('running'));
+  if (!det) det = [...box.children].reverse().find(d => d.classList.contains('running'));
+  if (!det) return;
+  det.classList.remove('running');
+  let out = p?.summary || p?.result || '';
+  if (typeof out !== 'string') out = JSON.stringify(out, null, 1);
+  det.querySelector('.out').textContent = String(out).slice(0, 4000) || '(no output)';
+  const sm = det.querySelector('.arg'); if (sm && p?.args) sm.textContent = JSON.stringify(p.args).slice(0, 90);
+  updateGroupSummary(g);
+}
+function clearEmpty() { const e = stream.querySelector('.empty'); if (e) e.remove(); }
+function sysNote(txt) {
+  const b = document.createElement('div'); b.className = 'msg sys';
+  b.innerHTML = `<span style="color:var(--faint)">${esc(txt)}</span>`;
+  stream.appendChild(b); if (nearBottom()) scrollDown();
+}
+function renderEmpty() {
+  stream.innerHTML = `<div class="empty">
+    <div class="mark">H</div>
+    <h2>Chat with Hermes from anywhere on your LAN</h2>
+    <div>New sessions are your own — pick any existing session and it opens read-write alongside the desktop app without interrupting it.</div>
+    <div class="chips">
+      <span class="chip" data-chip="What can you help me with?">✦ What can you help me with?</span>
+      <span class="chip" data-chip="Summarize what you remember about my projects">Summarize my projects</span>
+      <span class="chip" data-chip="Any pending tasks or reminders today?">Pending tasks?</span>
+    </div></div>`;
+  stream.querySelectorAll('.chip').forEach(c => c.onclick = () => { $('input').value = c.dataset.chip; refreshSend(); $('input').focus(); });
+}
+
+/* ============================ background tasks (subagents) ============================ */
+function subKey(p, type) { return p.subagent_id || (p.goal || 'child') + '#' + (p.task_index ?? 0); }
+function handleSubEvent(type, p) {
+  if (!p) return;
+  const k = subKey(p, type);
+  let row = S.subs.get(k);
+  if (!row) {
+    row = { key: k, goal: p.goal || 'delegated task', status: 'running', model: p.model || '',
+            tools: 0, lastTool: '', depth: p.depth || 0, started: Date.now(), children: 0 };
+    S.subs.set(k, row);
+  }
+  if (!row) return;
+  if (type === 'subagent.spawn_requested') row.status = 'spawning';
+  else if (type === 'subagent.start') { row.status = 'running'; if (p.model) row.model = p.model; if (p.goal) row.goal = p.goal; }
+  else if (type === 'subagent.tool') { row.tools = p.tool_count ?? (row.tools + 1); row.lastTool = p.tool_name || p.tool_preview || row.lastTool; }
+  else if (type === 'subagent.progress') { row.lastTool = p.text || p.tool_name || row.lastTool; }
+  else if (type === 'subagent.complete') {
+    row.status = (p.status && p.status !== 'completed') ? p.status : 'done';
+    row.summary = p.summary || ''; row.dur = p.duration_seconds;
+    row.outTokens = p.output_tokens; row.tools = p.tool_count ?? row.tools;
+    setTimeout(() => { // keep completed rows visible a while, then fold them away
+      const keep = [...S.subs.values()].filter(r => r.status === 'running' || r.status === 'spawning').length;
+      if (!keep) { S.subs.delete(row.key); renderTray(); }
+    }, 90000);
+  }
+  renderTray();
+}
+function fmtDur(sec) { return sec == null ? '' : (sec < 90 ? Math.round(sec) + 's' : Math.round(sec/60) + 'm'); }
+function renderTray() {
+  const tray = $('tray');
+  const rows = [...S.subs.values(), ...S.failedSubs.map(d => ({ ...d, failed: true, key: 'f' + Math.random() }))];
+  if (!rows.length) { tray.classList.remove('show'); tray.innerHTML = ''; return; }
+  tray.classList.add('show');
+  tray.innerHTML = `<div class="tray-h">Background tasks <span style="color:var(--faint)">· ${rows.filter(r=>!r.failed).length} live</span></div>`;
+  for (const r of rows) {
+    const div = document.createElement('div');
+    div.className = 'sub ' + (r.failed ? 'fail' : (r.status === 'done' ? 'done' : 'run'));
+    const st = r.failed ? 'failed'
+      : r.status === 'spawning' ? 'starting…'
+      : r.status === 'done' ? '✓ done' + (r.dur != null ? ' · ' + fmtDur(r.dur) : '') + (r.outTokens ? ' · ' + r.outTokens + ' out' : '')
+      : r.status !== 'running' ? esc(r.status)
+      : 'running · ' + r.tools + ' tools' + (r.lastTool ? ' · ' + esc(String(r.lastTool).slice(0, 40)) : '');
+    div.innerHTML = `<div class="sub-h"><span class="dot"></span><span class="g">${r.failed ? '✗ ' + esc(String(r.goal || 'delegated task').slice(0, 80)) : esc(String(r.goal).slice(0, 80))}</span>
+      <span class="st">${st}</span>${r.failed ? '' : `<button data-a="tail">log</button><button data-a="stop">✕</button>`}</div>
+      <div class="body" style="display:none"></div>`;
+    if (r.status === 'done' && r.summary) { const b = div.querySelector('.body'); b.style.display = ''; b.textContent = r.summary.slice(0, 3000); }
+    if (!r.failed) {
+      div.querySelector('[data-a=stop]').onclick = async () => {
+        try { const res = await rpc('subagent.interrupt', { session_id: S.active?.sid, subagent_id: r.key.replace(/#\d+$/, '') }); 
+              if (!res?.found) { S.subs.delete(r.key); renderTray(); } } catch (e) { r.lastTool = e.message; renderTray(); }
+      };
+      div.querySelector('[data-a=tail]').onclick = async (ev) => {
+        const b = div.querySelector('.body');
+        if (b.textContent) { b.style.display = b.style.display === 'none' ? '' : 'none'; return; }
+        try { const t = await rpc('subagent.tail', { session_id: S.active?.sid, subagent_id: r.key.replace(/#\d+$/, '') });
+              b.textContent = t.available ? (t.truncated ? '…(tail) ' : '') + t.text.slice(-8000) : 'no transcript yet';
+              b.style.display = ''; } catch (e) { b.textContent = e.message; b.style.display = ''; }
+        ev.stopPropagation();
+      };
+    }
+    tray.appendChild(div);
+  }
+}
+async function loadSubagents() {
+  if (!S.active?.sid) return;
+  try {
+    const d = await rpc('subagent.list', { session_id: S.active.sid });
+    const keepFail = S.failedSubs;
+    S.subs = new Map(); S.failedSubs = d.delegations || [];
+    for (const a of d.subagents || []) {
+      S.subs.set(a.subagent_id || (a.goal + '#0'), { key: a.subagent_id, goal: a.goal || 'delegated task',
+        status: a.status || 'running', model: a.model || '', tools: a.tool_count || 0,
+        lastTool: a.last_tool || '', depth: a.depth || 0, started: (a.started_at || 0) * 1000 });
+    }
+    renderTray();
+  } catch { /* older gateway without subagent.list */ }
+}
+
+/* ============================ model picker (allow-list: qwen local | glm flash) ============================ */
+function setSelectModel(pick, actual) {
+  const sel = $('modelSel');
+  let opt = sel.querySelector('option[data-actual]');
+  if (pick) { sel.value = pick; sel.title = 'Session model: ' + (actual || pick); }
+  if (!pick && actual) {
+    if (!opt) { opt = document.createElement('option'); opt.dataset.actual = '1'; opt.disabled = true; sel.prepend(opt); }
+    opt.value = '__other'; opt.textContent = '⚠ ' + short(actual) + ' → will switch';
+    sel.value = '__other';
+  } else if (opt) opt.remove();
+}
+function applySessionInfo(info) {
+  if (!info || !S.active) return;
+  const m = info.model; if (!m) return;
+  S.active.model = m;
+  const pick = matchModel(m);
+  setSelectModel(pick, m);
+  if (!pick) return;                    // disallowed model: switched at send time
+  $('modelTag').textContent = pick === 'qwen3.8-27b-local' ? 'qwen3.8-27b (local)' : 'glm-5.3-flash';
+}
+async function setModel(pick) {
+  if (!S.active?.sid) { $('modelSel').value = matchModel($('modelSel').value) ? pick : 'qwen3.8-27b-local'; return; }
+  try {
+    let r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid });
+    if (r?.confirm_required && !confirm(r.confirm_message || 'Switch model?')) return;
+    if (r?.confirm_required) r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid, confirm_expensive_model: true });
+    if (r?.value) { S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
+    $('topMeta').textContent += ' · model → ' + (pick === 'qwen3.8-27b-local' ? 'local qwen3.8-27b-local' : 'glm-5.3-flash');
+  } catch (e) { alert('model switch failed: ' + e.message); }
+}
+
+/* ============================ thinking stream toggle ============================ */
+/* ================= VOICE (mic in / TTS out) ================= */
+function toast(msg, ms = 3400) {
+  let t = document.getElementById('gcToast');
+  if (!t) { t = document.createElement('div'); t.id = 'gcToast'; t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg;
+  requestAnimationFrame(() => t.classList.add('on'));
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => t.classList.remove('on'), ms);
+}
+const SRc = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let V = null, speakCur = null, vCtx = null, vAn = null, vRaf = 0, vData = null;
+const vPref = (k, d) => { const st = localStorage.getItem('hc_' + k); return st === null ? d : st === '1'; };
+let vHf = vPref('vhf', false), vHfTimer = 0;
+function hfResume() {
+  if (!vHf || V || document.hidden || CALL) return;
+  clearTimeout(vHfTimer);
+  vHfTimer = setTimeout(() => { if (vHf && !V && !document.hidden && navigator.onLine) startVoice(); }, 550);
+}
+function loadMicHint() {
+  fetch('/api/health').then((r) => r.json()).then((j) => { if (j && j.mic_url) S.micHint = j.mic_url; }).catch(() => {});
+}
+function blobToDataUrl(b) { return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); }); }
+async function vPost(path, obj) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
+  return j;
+}
+function stopSpeak() {
+  if (!speakCur) return;
+  try { speakCur.a.pause(); } catch (e) {}
+  if (speakCur.btn) { speakCur.btn.textContent = '🔊'; speakCur.btn.classList.remove('busy'); }
+  speakCur = null;
+}
+function speechPrep(md) {
+  if (!md) return '';
+  let t = String(md)
+    .replace(/```[\s\S]*?```/g, ' code block omitted. ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\*\*([^]*?)\*\*/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  if (t.length > 4200) t = t.slice(0, 4000) + ' …truncated.';
+  return t;
+}
+async function speakText(raw, btn) {
+  const toggleOff = speakCur && btn && speakCur.btn === btn;
+  stopSpeak();
+  if (toggleOff) return;
+  const text = speechPrep(raw);
+  if (!text) { toast('Nothing to read aloud'); return; }
+  if (btn) { btn.textContent = '…'; btn.classList.add('busy'); }
+  try {
+    const j = await vPost('/api/audio/speak', { text });
+    if (!j.ok || !j.data_url) throw new Error('no audio');
+    const a = new Audio(j.data_url);
+    speakCur = { a, btn };
+    a.onended = () => { const wasCur = speakCur && speakCur.a === a; if (wasCur) stopSpeak(); if (wasCur) hfResume(); };
+    a.onerror = () => { if (speakCur && speakCur.a === a) { stopSpeak(); toast('Playback failed'); hfResume(); } };
+    if (btn) btn.textContent = '■';
+    await a.play();
+  } catch (e) {
+    if (btn) { btn.textContent = '🔊'; btn.classList.remove('busy'); }
+    toast('Voice reply failed: ' + (e && e.message || e));
+    hfResume();
+  }
+}
+function startWave(stream) {
+  try {
+    vCtx = vCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const src = vCtx.createMediaStreamSource(stream);
+    vAn = vCtx.createAnalyser(); vAn.fftSize = 128; vAn.smoothingTimeConstant = 0.75; src.connect(vAn);
+    vData = new Uint8Array(vAn.frequencyBinCount);
+    const cv = $('voiceWave'), cx = cv.getContext('2d');
+    const draw = () => {
+      if (!vAn) return;
+      vRaf = requestAnimationFrame(draw);
+      vAn.getByteFrequencyData(vData);
+      const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio;
+      cx.clearRect(0, 0, W, H);
+      const bw = W / 28;
+      for (let i = 0; i < 28; i++) {
+        const v = vData[Math.floor(i * vData.length / 28)] / 255;
+        const h = Math.max(3 * devicePixelRatio, v * H * 0.92);
+        cx.fillStyle = 'rgba(240,84,109,' + (0.35 + 0.65 * v) + ')';
+        const x = i * bw + bw * 0.24, w = bw * 0.52, y = (H - h) / 2, r = Math.min(w / 2, 4 * devicePixelRatio);
+        cx.beginPath();
+        if (cx.roundRect) cx.roundRect(x, y, w, h, r); else cx.rect(x, y, w, h);
+        cx.fill();
+      }
+    };
+    draw();
+  } catch (e) { /* waveform is decorative only */ }
+}
+function stopWave() { if (vRaf) cancelAnimationFrame(vRaf); vRaf = 0; vAn = null; }
+function voiceRms() {
+  if (!vAn) return 1;
+  const b = new Uint8Array(vAn.fftSize); vAn.getByteTimeDomainData(b);
+  let s = 0; for (let i = 0; i < b.length; i++) { const x = (b[i] - 128) / 128; s += x * x; }
+  return Math.sqrt(s / b.length);
+}
+function voiceUi(on) { $('voiceLayer').hidden = !on; $('btnMic').classList.toggle('rec', on); }
+function vLive(t) { $('voiceLive').textContent = t; }
+function teardownV() { if (V && V.stream) V.stream.getTracks().forEach(t => t.stop()); stopWave(); V = null; voiceUi(false); }
+function commitVoice(t, auto) {
+  V = null; voiceUi(false);
+  const el = $('input'), cur = el.value.trim();
+  el.value = cur ? cur.replace(/\s+$/, '') + ' ' + t : t;
+  el.dispatchEvent(new Event('input'));
+  if (auto) send(); else el.focus();
+}
+async function finishRec(v) {
+  const blob = new Blob(v.chunks || [], { type: (v.rec && v.rec.mimeType) || 'audio/webm' });
+  if (v.stream) v.stream.getTracks().forEach(t => t.stop());
+  stopWave();
+  if (v.canceled || !V) { V = null; voiceUi(false); return; }
+  if (blob.size <= 800) { V = null; voiceUi(false); toast('Too quiet — try again'); return; }
+  const wasAuto = v.autoSend;
+  vLive('Transcribing…');
+  try {
+    const j = await vPost('/api/audio/transcribe', { data_url: await blobToDataUrl(blob), mime_type: blob.type });
+    if (!V) return;
+    V = null; voiceUi(false);
+    const t = String(j.transcript || '').trim();
+    if (t) commitVoice(t, wasAuto); else toast("Didn't catch that — try again");
+  } catch (e) {
+    V = null; voiceUi(false);
+    toast('Transcription failed: ' + (e && e.message || e));
+  }
+}
+function cancelVoice() {
+  if (!V) return;
+  V.canceled = true;
+  if (V.si) { clearInterval(V.si); V.si = 0; }
+  try { if (V.sr) V.sr.abort(); } catch (e) {}
+  try { if (V.rec && V.rec.state !== 'inactive') V.rec.stop(); } catch (e) {}
+  if (!V.sr) return;           // recorder: onstop runs finishRec (sees canceled)
+  teardownV();
+}
+async function startVoice() {
+  if (V) return stopVoice(false);        // second tap = stop
+  if (CALL) { toast('Voice call in progress — end the call first'); return; }
+  if (!window.isSecureContext) {
+    toast('Mic needs HTTPS (browsers block it on plain http) — use ' + (S.micHint || 'the https:// link'));
+    return;
+  }
+  stopSpeak();
+  V = { canceled: false, done: false, text: '', autoSend: vPref('vauto', true) };
+  $('voiceAuto').classList.toggle('on', V.autoSend);
+  $('voiceAuto').textContent = 'auto-send ' + (V.autoSend ? 'on' : 'off');
+  $('voiceHF').classList.toggle('on', vHf);
+  vLive('Listening… (stops when you pause)');
+  voiceUi(true);
+  try { navigator.vibrate && navigator.vibrate(12); } catch (e) {}
+  try { V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); startWave(V.stream); }
+  catch (e) { V.stream = null; V.gumErr = (e && e.name) || ''; }
+  if (!V) return;                          // canceled while permission prompt was up
+  if (V.stream && window.MediaRecorder) {  // local-first: record here, transcribe on the box (whisper)
+    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+    V.rec = new MediaRecorder(V.stream, mime ? { mimeType: mime } : {});
+    V.chunks = [];
+    V.rec.ondataavailable = (e) => { if (V && e.data && e.data.size) V.chunks.push(e.data); };
+    V.rec.onstop = () => finishRec(V || {});
+    V.rec.start(250);
+    V.t0 = Date.now();
+    V.si = setInterval(() => {
+      if (!V || V.done) return;
+      if (Date.now() - V.t0 > 60000) return stopVoice(false);
+      if (Date.now() - V.t0 > 900) {
+        if (voiceRms() < 0.012) { if (!V.q0) V.q0 = Date.now(); else if (Date.now() - V.q0 > 2200) return stopVoice(false); }
+        else V.q0 = 0;
+      }
+    }, 200);
+    return;
+  }
+  if (!V.stream && SRc) {                  // fallback: browser speech service (e.g. mic prompt declined the stream path)
+    try {
+      vLive('Listening…');
+      const sr = new SRc(); V.sr = sr;
+      sr.lang = navigator.language || 'en-US'; sr.interimResults = true; sr.continuous = true;
+      sr.onresult = (ev) => {
+        let fin = '', itm = '';
+        for (let i = 0; i < ev.results.length; i++) {
+          const rr = ev.results[i];
+          if (rr.isFinal) fin += rr[0].transcript; else itm += rr[0].transcript;
+        }
+        V.text = fin.trim();
+        vLive((V.text + ' ' + itm).trim() || 'Listening…');
+      };
+      sr.onend = () => {
+        if (!V || V.canceled || V.done) return;
+        V.done = true;
+        const t = V.text.trim(), auto = V.autoSend;
+        teardownV();
+        if (t) commitVoice(t, auto); else toast("Didn't catch that — try again");
+      };
+      sr.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { V.canceled = true; teardownV(); toast('Mic permission denied'); }
+      };
+      sr.start();
+      return;
+    } catch (e) { if (V) V.sr = null; }
+  }
+  const gn = (V && V.gumErr) || '';
+  teardownV();
+  toast(gn === 'NotAllowedError' ? 'Mic permission denied — allow the mic for this site'
+    : gn === 'NotFoundError' ? 'No microphone found'
+    : 'Voice input unavailable in this browser');
+}
+function stopVoice(cancel) {
+  if (!V) return;
+  V.canceled = !!cancel;
+  if (V.si) { clearInterval(V.si); V.si = 0; }
+  if (V.sr) { try { cancel ? V.sr.abort() : V.sr.stop(); } catch (e) {} if (cancel) teardownV(); return; }
+  if (V.rec && V.rec.state !== 'inactive') { try { V.rec.stop(); } catch (e) {} return; }
+  if (!cancel && V.text) { const auto = V.autoSend; const t = V.text; commitVoice(t, auto); } else teardownV();
+}
+/* ============ CALL MODE — two-way voice conversation (mobile-first) ============
+ * One-tap conversation loop on top of the gateway's audio API:
+ *   LISTEN: mic → AudioWorklet → 16 kHz frames → browser VAD ends the utterance on
+ *           ~0.85 s of silence → WAV → POST /api/audio/transcribe (server-side
+ *           whisper, CPU-only) → sent automatically as a normal prompt.
+ *   THINK/SPEAK: the reply's message.delta stream is piped into the WS
+ *           /api/audio/speak-stream; the server cuts sentences and streams PCM
+ *           back WHILE the model is still writing, so speech starts after the
+ *           first sentence, not after the whole reply. Playback is scheduled on
+ *           the AudioContext; when it drains the call re-enters LISTEN.
+ *   BARGE-IN: talking while Hermes speaks kills the audio instantly and the
+ *           interrupting words become the next message (mid-turn sends are
+ *           steered/queued by the gateway, so nothing is lost).
+ * Needs https for getUserMedia — /mic-setup walks the phone through trusting
+ * the local cert once. Whisper + Piper run on this box's CPU, nothing cloud.
+ */
+const CT = { frameMs: 16, preMs: 450, stopMs: 600, minVoicedMs: 250, maxMs: 45000,
+             startT: 0.018, stopT: 0.010, bargeT: 0.030, bargeMs: 300, coolMs: 250 };
+let CALL = null;
+function callUi(on) { $('callLayer').hidden = !on; $('btnCall').classList.toggle('rec', on); }
+function callState(st) {
+  if (!CALL) return;
+  CALL.st = st; $('callLayer').dataset.st = st;
+  $('callStatus').textContent = ({ warm: 'Warming up voice…', listen: 'Listening — just talk',
+    transcribe: 'Transcribing…', think: 'Hermes is thinking…', speak: 'Speaking — talk to interrupt',
+    muted: 'Muted', err: 'Call failed' })[st] || '';
+}
+function callLine(role, txt) {
+  const box = $('callTranscript'); const d = document.createElement('div');
+  d.className = 'cl ' + role; d.textContent = txt; box.appendChild(d);
+  while (box.children.length > 8) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+function callFail(msg) {
+  if (!CALL) return;
+  callState('err'); callLine('sys', '⚠️ ' + msg);
+  setTimeout(() => endCall(), 1200);
+}
+function callVis() { if (document.hidden && CALL) endCall('tab hidden'); }
+function callRelisten() {
+  if (!CALL) return;
+  CALL.active = false; CALL.frames = null; CALL.pre = []; CALL.hot = 0; CALL.bargeMs = 0;
+  CALL.ignoreUntil = performance.now() + CT.coolMs;
+  callState(CALL.muted ? 'muted' : 'listen');
+}
+
+/* Voice calls pin the session's reasoning while a call is live. Two modes (2026-10-25):
+ *   'none' (default) — thinking disabled: first spoken word lands 60-80 ms after the
+ *     prompt (measured on :8180). 'low' burned 13-22 reasoning tokens and 0.5-3.4 s of
+ *     dead air before the first word; xhigh (pre-10-22) burned a full 4096-tok budget.
+ *   'low' — tap 🧠 mid-call for a thinking-heavy turn (tool chains, math).
+ * Session-scoped config.set only — global agent.reasoning_effort is never touched — and
+ * hang-up restores the effort the session had before the call. */
+function callThinkLabel() {
+  if (!CALL) return;
+  const deep = CALL.think === 'low';
+  $('callThink').textContent = deep ? '🧠' : '⚡';
+  $('callThink').classList.toggle('off', !deep);
+  $('callThink').title = deep
+    ? 'Deep mode: thinking on (tap for fast replies)'
+    : 'Fast mode: thinking off for lowest latency (tap for deeper reasoning)';
+}
+async function callReasoningSet(mode) {
+  if (!CALL) return false;
+  if (!(await ensureSidForAttach())) return false;
+  const sid = S.active && S.active.sid;
+  if (!sid) return false;
+  try {
+    if (!CALL.pinned) {                                  // first pin of this call: remember what to restore
+      const g = await rpc('config.get', { session_id: sid, key: 'reasoning' });
+      CALL.prevEffort = (g && g.value) || null;
+      CALL.pinned = true;
+    }
+    await rpc('config.set', { session_id: sid, key: 'reasoning', value: mode });
+    CALL.think = mode; callThinkLabel();
+    return true;
+  } catch (e) { return false; }                          // never wedge a call over a settings hiccup
+}
+function callReasoningRestore(c) {
+  if (!c || !c.pinned || !c.prevEffort) return;          // prevEffort null = read failed pre-call; session keeps the pin until /new
+  const sid = S.active && S.active.sid;
+  if (sid) rpc('config.set', { session_id: sid, key: 'reasoning', value: c.prevEffort }).catch(() => {});
+}
+
+async function startCall() {
+  if (CALL) return;
+  if (V) cancelVoice();
+  if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    toast('Calls need HTTPS — open /mic-setup, trust the cert, then reopen at https://' + location.hostname + ':' + (S.securePort || 8899));
+    return;
+  }
+  CALL = { st: 'warm', muted: false, tts: true, sp: null, ctx: null, stream: null, node: null, mute: null,
+           wl: null, ignoreUntil: performance.now() + 400, pre: [], preMax: Math.ceil(CT.preMs / CT.frameMs),
+           frames: null, active: false, hot: 0, voicedMs: 0, silentMs: 0, bargeMs: 0, speakAt: 0,
+           carry: null, raw: null, rate: 48000, sttSidecar: false,
+           pinned: false, think: 'none', prevEffort: null };
+  callUi(true); callState('warm'); callThinkLabel();
+  callReasoningSet(CALL.think);   /* fire-and-forget: pin session reasoning ('none' = instant) for the call */
+  $('callMute').classList.remove('off'); $('callMute').textContent = '🎙️';
+  $('callSpk').classList.remove('off'); $('callSpk').textContent = '🔊';
+  $('callHint').textContent = 'Barge-in built in — talk while Hermes speaks and it stops.';
+  $('callTranscript').innerHTML = '';
+  try { navigator.vibrate && navigator.vibrate(14); } catch (e) {}
+  try {
+    CALL.stream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+  } catch (e) { return callFail('mic unavailable: ' + ((e && e.name) || e)); }
+  try {
+    // latencyHint 'interactive' = smallest output buffer the device allows (default
+    // 'balanced' adds ~20-40 ms). The context rate stays device-native so the mic
+    // worklet keeps capturing at 48 kHz; playback resamples 24 kHz PCM in createBuffer.
+    CALL.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    CALL.rate = CALL.ctx.sampleRate || 48000;
+    if (CALL.ctx.state === 'suspended') await CALL.ctx.resume().catch(() => {});
+    CALL.ctx.onstatechange = () => {
+      if (!CALL || !CALL.ctx || CALL.ctx.state !== 'suspended') return;
+      $('callHint').textContent = '🔔 Tap once to keep audio alive';
+      const wake = () => { if (CALL && CALL.ctx) CALL.ctx.resume().catch(() => {}); document.removeEventListener('pointerdown', wake); };
+      document.addEventListener('pointerdown', wake);
+    };
+    const wsrc = 'class HCap extends AudioWorkletProcessor{process(inp){const c=inp[0]&&inp[0][0];if(c)this.port.postMessage(c,[]);return true}}registerProcessor("hermes-mic-cap",HCap)';
+    await CALL.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([wsrc], { type: 'application/javascript' })));
+    CALL.node = new AudioWorkletNode(CALL.ctx, 'hermes-mic-cap');
+    CALL.mute = CALL.ctx.createGain(); CALL.mute.gain.value = 0;   // keeps the worklet pulled, never audible
+    CALL.node.connect(CALL.mute); CALL.mute.connect(CALL.ctx.destination);
+    CALL.ctx.createMediaStreamSource(CALL.stream).connect(CALL.node);
+    CALL.node.port.onmessage = (e) => callPcm(e.data);
+    document.addEventListener('visibilitychange', callVis);
+    try { CALL.wl = await navigator.wakeLock.request('screen'); } catch (e) {}
+    try {
+      const h = await (await fetch('/api/health')).json();
+      CALL.sttSidecar = h.stt === 'sidecar'; S.securePort = h.secure_port || 8899;
+    } catch (e) {}
+    if (!CALL.sttSidecar) vPost('/api/audio/stt-lease', { lease: 'web-call', active: true }).catch(() => {});
+    vPost('/api/audio/tts-lease', { lease: 'web-call', active: true })
+      .then(() => { if (CALL && CALL.st === 'warm') { CALL.ignoreUntil = performance.now() + 500; callState('listen'); } })
+      .catch(() => { if (CALL && CALL.st === 'warm') callState('listen'); });
+    setTimeout(() => { if (CALL && CALL.st === 'warm') callState('listen'); }, 6000);
+  } catch (e) { return callFail('audio init failed: ' + (e.message || e)); }
+}
+
+function endCall(reason) {
+  if (!CALL) return;
+  const c = CALL; CALL = null;
+  document.removeEventListener('visibilitychange', callVis);
+  try { if (c.sp) { spSend(c.sp, { stop: true }); spClose(c.sp); } } catch (e) {}
+  try { if (c.node) { c.node.port.onmessage = null; c.node.disconnect(); } } catch (e) {}
+  try { if (c.mute) c.mute.disconnect(); } catch (e) {}
+  try { c.stream && c.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { c.ctx && c.ctx.close(); } catch (e) {}
+  try { c.wl && c.wl.release(); } catch (e) {}
+  if (!c.sttSidecar) vPost('/api/audio/stt-lease', { lease: 'web-call', active: false }).catch(() => {});
+  vPost('/api/audio/tts-lease', { lease: 'web-call', active: false }).catch(() => {});
+  callReasoningRestore(c);
+  callUi(false);
+  if (reason) toast('Call ended — ' + reason);
+}
+
+/* -------- mic: resample to 16k, 16 ms frames, VAD / barge detection -------- */
+function callPcm(ch0) {
+  if (!CALL || !CALL.ctx) return;
+  const ratio = CALL.rate / 16000;
+  let src = ch0;
+  if (CALL.carry && CALL.carry.length) {
+    const m = new Float32Array(CALL.carry.length + src.length);
+    m.set(CALL.carry); m.set(src, CALL.carry.length); src = m; CALL.carry = null;
+  }
+  const outN = Math.floor(src.length / ratio);
+  const res = new Int16Array(outN);
+  for (let i = 0; i < outN; i++) {
+    const p = i * ratio, i0 = p | 0, i1 = Math.min(i0 + 1, src.length - 1), f = p - i0;
+    let v = src[i0] * (1 - f) + src[i1] * f;
+    v = v < -1 ? -1 : v > 1 ? 1 : v;
+    res[i] = v < 0 ? v * 32768 : v * 32767;
+  }
+  CALL.carry = src.slice(Math.floor(outN * ratio));
+  const N = Math.round(16000 * CT.frameMs / 1000);
+  let all = res;
+  if (CALL.raw && CALL.raw.length) {
+    all = new Int16Array(CALL.raw.length + outN);
+    all.set(CALL.raw); all.set(res, CALL.raw.length);
+  }
+  let off = 0;
+  while (all.length - off >= N) { callFrame(all.subarray(off, off + N)); off += N; }
+  CALL.raw = off < all.length ? all.slice(off) : null;
+}
+function callFrame(fr) {
+  if (!CALL) return;
+  let s = 0; for (let i = 0; i < fr.length; i++) s += fr[i] * fr[i];
+  const rms = Math.sqrt(s / fr.length) / 32768;
+  $('callLayer').style.setProperty('--lvl', Math.min(1, rms * 7).toFixed(3));
+  if (performance.now() < CALL.ignoreUntil) { CALL.pre = []; CALL.frames = null; CALL.active = false; }
+  if (CALL.muted || performance.now() < CALL.ignoreUntil) return;
+  const frameCopy = fr.slice();
+  if (CALL.st === 'listen') {
+    if (!CALL.active) {
+      CALL.pre.push(frameCopy); if (CALL.pre.length > CALL.preMax) CALL.pre.shift();
+      CALL.hot = rms > CT.startT ? CALL.hot + 1 : 0;
+      if (CALL.hot >= 2) {
+        CALL.active = true; CALL.frames = CALL.pre.slice(); CALL.pre = [];
+        CALL.voicedMs = 0; CALL.silentMs = 0;
+        $('callStatus').textContent = 'Go ahead…';
+      }
+    } else {
+      CALL.frames.push(frameCopy);
+      if (rms > CT.stopT) { CALL.voicedMs += CT.frameMs; CALL.silentMs = 0; }
+      else CALL.silentMs += CT.frameMs;
+      if (CALL.silentMs >= CT.stopMs || CALL.voicedMs >= CT.maxMs) {
+        const ok = CALL.voicedMs >= CT.minVoicedMs && CALL.silentMs >= CT.stopMs;
+        const f = CALL.frames; CALL.frames = null; CALL.active = false; CALL.hot = 0;
+        if (ok) callTranscribe(f); else callRelisten();
+      }
+    }
+  } else if (CALL.st === 'speak') {
+    CALL.pre.push(frameCopy); if (CALL.pre.length > CALL.preMax) CALL.pre.shift();
+    if (CALL.sp && CALL.sp.started && performance.now() > CALL.speakAt + 250) {
+      if (rms > CT.bargeT) { CALL.bargeMs += CT.frameMs; if (CALL.bargeMs >= CT.bargeMs) doBarge(); }
+      else CALL.bargeMs = 0;
+    }
+  }
+}
+
+/* -------- LISTEN → STT → send -------- */
+function wav16(frames) {
+  let n = 0; for (const f of frames) n += f.length;
+  const buf = new ArrayBuffer(44 + n * 2); const dv = new DataView(buf);
+  const wstr = (o, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(o + i, str.charCodeAt(i)); };
+  wstr(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
+  wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  wstr(36, 'data'); dv.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const f of frames) { for (let i = 0; i < f.length; i++) { dv.setInt16(o, f[i], true); o += 2; } }
+  return new Uint8Array(buf);
+}
+function b64(u8) {
+  let s = ''; const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+  return btoa(s);
+}
+async function callTranscribe(frames) {
+  if (!CALL) return;
+  callState('transcribe');
+  try {
+    const j = await vPost('/api/audio/transcribe', { data_url: 'data:audio/wav;base64,' + b64(wav16(frames)), mime_type: 'audio/wav' });
+    if (!CALL) return;
+    const txt = String(j.transcript || j.text || '').trim();
+    if (!txt) { return callRelisten(); }           // silence / hallucination-filtered: quietly re-listen
+    callLine('you', txt);
+    await callSend(txt);
+  } catch (e) {
+    if (!CALL) return;
+    callLine('sys', '⚠️ ' + (e.message || e));
+    callRelisten();
+  }
+}
+async function callSend(txt) {
+  if (!CALL) return;
+  const el = $('input');
+  if (el.value.trim()) { callLine('sys', '⚠️ clear the text box to keep the call going'); return callRelisten(); }
+  el.value = txt;
+  el.dispatchEvent(new Event('input'));
+  if (!CALL.pinned) await callReasoningSet(CALL.think);   /* lazy session was created by a pre-call race: make sure the pin landed before the first turn */
+  callState('think'); CALL.turnDone = false;
+  try { await send(); } catch (e) {
+    if (!CALL) return;
+    callLine('sys', '⚠️ send failed: ' + (e.message || e));
+    callRelisten();
+  }
+}
+
+/* -------- TTS session: deltas in → sentence PCM out (speak-stream WS) -------- */
+function spSend(sp, obj) {
+  if (!sp || !sp.ws) return;
+  const d = JSON.stringify(obj);
+  if (sp.ws.readyState === WebSocket.OPEN) sp.ws.send(d);
+  else if (sp.ws.readyState === WebSocket.CONNECTING) sp.pend.push(d);
+}
+function spClose(sp) {
+  if (sp && sp.ws) { try { sp.ws.onclose = null; sp.ws.close(); } catch (e) {} }
+  if (CALL && CALL.sp === sp) CALL.sp = null;
+}
+function callOpenSpeak() {
+  if (!CALL || !CALL.tts || CALL.sp) return;
+  const sp = { ws: null, pend: [], rate: 24000, next: 0, srcs: new Set(), started: false, endRecv: false, doneSent: false, carry: null };
+  CALL.sp = sp;
+  sp.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/audio/speak-stream');
+  sp.ws.binaryType = 'arraybuffer';
+  sp.ws.onopen = () => { for (const d of sp.pend.splice(0)) sp.ws.send(d); };
+  sp.ws.onmessage = (ev) => {
+    if (!CALL || CALL.sp !== sp) return;
+    if (typeof ev.data !== 'string') { spSchedule(sp, ev.data); return; }
+    let f; try { f = JSON.parse(ev.data); } catch (e) { return; }
+    if (f.type === 'start') {
+      sp.rate = f.sample_rate || 24000;
+      if (CALL.ctx && CALL.ctx.state === 'suspended') CALL.ctx.resume().catch(() => {});
+    } else if (f.type === 'end') { sp.endRecv = true; spDrain(sp); }
+    else if (f.type === 'fallback' || f.type === 'error') {
+      if (f.type === 'error') callLine('sys', '⚠️ voice out: ' + (f.message || 'failed'));
+      spClose(sp);
+      if (CALL && (CALL.st === 'think' || CALL.st === 'speak')) callRelisten();
+    }
+  };
+  sp.ws.onclose = () => {
+    if (CALL && CALL.sp === sp) {
+      if (sp.started && sp.doneSent) spDrain(sp);
+      else if (CALL.st === 'think' || CALL.st === 'speak') callRelisten();
+    }
+  };
+  sp.ws.onerror = () => {};
+}
+function spSchedule(sp, ab) {
+  if (!CALL || !CALL.ctx) return;
+  let bytes = new Uint8Array(ab);
+  if (sp.carry) {
+    const j = new Uint8Array(sp.carry.length + bytes.length);
+    j.set(sp.carry); j.set(bytes, sp.carry.length); bytes = j; sp.carry = null;
+  }
+  const usable = bytes.length - (bytes.length % 2);
+  if (bytes.length !== usable) sp.carry = bytes.slice(usable);
+  if (!usable) return;
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, usable / 2);
+  const buf = CALL.ctx.createBuffer(1, pcm.length, sp.rate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = CALL.ctx.createBufferSource();
+  src.buffer = buf; src.connect(CALL.ctx.destination);
+  const at = Math.max(CALL.ctx.currentTime + 0.03, sp.next);
+  try { src.start(at); } catch (e) { return; }
+  sp.next = at + buf.duration;
+  sp.srcs.add(src);
+  src.onended = () => sp.srcs.delete(src);
+  if (!sp.started) {
+    sp.started = true; CALL.speakAt = performance.now();
+    if (CALL.st === 'think' || CALL.st === 'warm' || CALL.st === 'muted') callState('speak');
+  }
+}
+function spDrain(sp) {
+  if (!CALL || CALL.sp !== sp || !sp.endRecv || !sp.doneSent || !CALL.ctx) return;
+  const rem = Math.max(0, sp.next - CALL.ctx.currentTime) * 1000;
+  setTimeout(() => {
+    if (!CALL || CALL.sp !== sp) return;
+    if (CALL.ctx && CALL.ctx.currentTime < sp.next - 0.06) return spDrain(sp);
+    spClose(sp);
+    if (CALL && (CALL.st === 'speak' || CALL.st === 'think')) callRelisten();
+  }, rem + 140);
+}
+function callFeed(t) {   // message.delta hook
+  if (!CALL || !CALL.tts || !t) return;
+  if (CALL.st !== 'think' && CALL.st !== 'speak') return;   // barge captured a new utterance: stay quiet
+  if (!CALL.sp) callOpenSpeak();
+  if (CALL.sp) spSend(CALL.sp, { text: t });
+}
+function callTurnDone(silent, raw) {   // finishStream hook (message.complete / error)
+  if (!CALL) return;
+  CALL.turnDone = true;
+  if (CALL.sp) {
+    CALL.sp.doneSent = true; spSend(CALL.sp, { done: true });
+    const sp = CALL.sp;
+    setTimeout(() => {   // reply finished but audio never started → don't hang in THINK
+      if (CALL && CALL.sp === sp && !sp.started) { spClose(sp); if (CALL.st === 'think') callRelisten(); }
+    }, 4000);
+  } else if (CALL.tts && !silent && raw && CALL.st === 'think') {
+    callOpenSpeak();                                   // no deltas streamed (tool-only turn, race): speak the whole reply
+    if (CALL.sp) { spSend(CALL.sp, { text: raw }); CALL.sp.doneSent = true; spSend(CALL.sp, { done: true }); }
+  } else if (CALL.st === 'think') {
+    callRelisten();                                    // tts off or empty reply: straight back to listening
+  }
+}
+function doBarge() {
+  if (!CALL || !CALL.sp) return;
+  spSend(CALL.sp, { stop: true });                     // server aborts synthesis on this frame
+  for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} }
+  callLine('sys', '⏹ speaking stopped');
+  spClose(CALL.sp);
+  CALL.frames = CALL.pre.slice(); CALL.pre = [];       // keep the interrupting lead-in
+  CALL.active = true; CALL.voicedMs = CALL.bargeMs; CALL.silentMs = 0; CALL.hot = 0; CALL.bargeMs = 0;
+  CALL.st = 'listen'; $('callStatus').textContent = 'Go ahead…';
+}
+
+/* -------- call controls -------- */
+$('btnCall').onclick = () => (CALL ? endCall('ended') : startCall());
+$('callEnd').onclick = () => endCall('ended');
+$('callMute').onclick = () => {
+  if (!CALL) return;
+  CALL.muted = !CALL.muted;
+  $('callMute').classList.toggle('off', CALL.muted);
+  $('callMute').textContent = CALL.muted ? '🔇' : '🎙️';
+  if (CALL.muted) { CALL.frames = null; CALL.active = false; CALL.pre = []; if (CALL.st === 'listen') callState('muted'); }
+  else if (CALL.st === 'muted') callRelisten();
+};
+$('callThink').onclick = async () => {
+  if (!CALL) return;
+  const next = CALL.think === 'low' ? 'none' : 'low';
+  const ok = await callReasoningSet(next);
+  toast(ok ? ('call: ' + (next === 'low' ? '🧠 thinking on' : '⚡ thinking off')) : 'could not change thinking mode');
+};
+$('callSpk').onclick = () => {
+  if (!CALL) return;
+  CALL.tts = !CALL.tts;
+  $('callSpk').classList.toggle('off', !CALL.tts);
+  $('callSpk').textContent = CALL.tts ? '🔊' : '🔈';
+  if (!CALL.tts && CALL.st === 'speak' && CALL.sp) { spSend(CALL.sp, { stop: true }); for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} } spClose(CALL.sp); callRelisten(); }
+};
+$('callLayer').addEventListener('pointerdown', (e) => {
+  if (CALL && CALL.st === 'speak' && (e.target === $('callLayer') || e.target.id === 'callRing' || e.target.id === 'callDot')) doBarge();
+});
+
+$('btnMic').onclick = () => startVoice();
+$('voiceDone').onclick = () => stopVoice(false);
+$('voiceCancel').onclick = () => cancelVoice();
+$('voiceAuto').onclick = () => {
+  const on = !($('voiceAuto').classList.contains('on'));
+  $('voiceAuto').classList.toggle('on', on);
+  $('voiceAuto').textContent = 'auto-send ' + (on ? 'on' : 'off');
+  localStorage.setItem('hc_vauto', on ? '1' : '0');
+  if (V) V.autoSend = on;
+};
+$('voiceHF').onclick = () => {
+  vHf = !vHf;
+  localStorage.setItem('hc_vhf', vHf ? '1' : '0');
+  $('voiceHF').classList.toggle('on', vHf);
+  if (vHf && !V) startVoice(); else if (!vHf) { clearTimeout(vHfTimer); }
+};
+$('voiceHF').classList.toggle('on', vHf);
+S.autoSpeak = vPref('autospeak', false);
+function paintSpeakBtn() { $('btnSpeak').classList.toggle('on', S.autoSpeak);
+  $('btnSpeak').title = S.autoSpeak ? 'Auto-speaking replies (click for silent)' : 'Auto-speak replies (click to enable)'; }
+paintSpeakBtn();
+$('btnSpeak').onclick = () => { S.autoSpeak = !S.autoSpeak; localStorage.setItem('hc_autospeak', S.autoSpeak ? '1' : '0'); paintSpeakBtn(); if (!S.autoSpeak) stopSpeak(); };
+document.addEventListener('pointerdown', function vUnlock() {
+  try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='); a.volume = 0; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}, { once: true });
+
+function paintThinkBtn() { $('btnThink').classList.toggle('on', S.thinkOn); 
+  $('btnThink').title = S.thinkOn ? 'Streaming thinking (click to hide)' : 'Show thinking (click to stream)'; }
+async function applyThinking(sid) {
+  if (!sid) return;
+  try { await rpc('config.set', { key: 'reasoning', value: S.thinkOn ? 'show' : 'hide', session_id: sid }); }
+  catch { /* pre-session or older gateway: deltas stay hidden */ }
+}
+
+/* ============================ sessions ============================ */
+async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.text()).slice(0,140)); return r.json(); }
+function timeAgo(ts) {
+  const s = Date.now()/1000 - ts;
+  if (s < 90) return 'just now';
+  if (s < 5400) return Math.round(s/60) + 'm ago';
+  if (s < 86400*1.2) return Math.round(s/3600) + 'h ago';
+  return new Date(ts*1000).toLocaleDateString(undefined, {month:'short', day:'numeric'});
+}
+const SESS_PAGE = 100;
+S.sessAll = S.sessAll || []; S.sessDone = false; S.sessLoading = false; S.showArch = false;
+async function fetchSessPage(offset, limit) {
+  return api(`/api/sessions?limit=${limit}&offset=${offset}&order=recent&archived=${S.showArch ? 'only' : 'exclude'}`);
+}
+async function refreshArchCount() {   // badge on the archive toggle; tiny page, just for total
+  try {
+    const d = await api('/api/sessions?limit=1&offset=0&archived=only&order=recent');
+    const n = d.total ?? (d.sessions || []).length;
+    $('archN').textContent = n ? n + ' ' : '';
+  } catch { /* badge only */ }
+}
+$('archBtn').onclick = () => {
+  S.showArch = !S.showArch;
+  $('archBtn').classList.toggle('on', S.showArch);
+  $('archBtn').title = S.showArch ? 'Back to active chats' : 'Show archived chats (they are hidden from the list)';
+  S.sessAll = []; S.sessDone = false;
+  $('sesslist').scrollTop = 0;
+  loadSessions();
+};
+refreshArchCount();
+async function loadSessions() {           // refresh; keeps however many pages are already loaded
+  if (S.sessLoading) return;
+  S.sessLoading = true;
+  try {
+    const want = Math.max(SESS_PAGE, S.sessAll.length);
+    const d = await fetchSessPage(0, Math.min(want, 500));
+    S.sessAll = d.sessions || [];
+    S.sessDone = !d.has_more;
+    S.sessions = S.sessAll;
+    renderSessions();
+  } catch (e) {
+    setStatus('err', 'session list failed');
+    if (/Unauthorized|401/.test(String(e))) $('banner').classList.add('show'), $('bannerTxt').textContent = 'Backend sign-in required';
+  } finally { S.sessLoading = false; }
+}
+async function loadMoreSessions() {
+  if (S.sessLoading || S.sessDone) return;
+  S.sessLoading = true;
+  renderSessFooter('loading older…');
+  try {
+    const d = await fetchSessPage(S.sessAll.length, SESS_PAGE);
+    const have = new Set(S.sessAll.map(s => s.id));
+    for (const s of (d.sessions || [])) if (!have.has(s.id)) S.sessAll.push(s);
+    S.sessDone = !d.has_more || !(d.sessions || []).length;
+    S.sessions = S.sessAll;
+    renderSessions();
+  } catch { renderSessions(); }
+  finally { S.sessLoading = false; }
+}
+function renderSessFooter(txt) {
+  const box = $('sesslist');
+  const el = document.createElement('div');
+  el.className = 'day'; el.style.cssText = 'padding:14px 8px;text-align:center;cursor:pointer';
+  el.textContent = txt;
+  el.onclick = loadMoreSessions;
+  box.appendChild(el);
+}
+function renderSessions() {
+  const box = $('sesslist'); box.innerHTML = '';
+  let lastDay = '', inPinned = true;
+  for (const s of S.sessions) {
+    if (s.pinned && inPinned) { inPinned = false;
+      const el = document.createElement('div'); el.className = 'day'; el.textContent = '📌 Pinned'; box.appendChild(el); }
+    const day = new Date((s.last_active || s.started_at || 0) * 1000).toDateString();
+    if (!s.pinned && day !== lastDay) {
+      lastDay = day;
+      const isToday = day === new Date().toDateString();
+      const yest = day === new Date(Date.now()-864e5).toDateString();
+      const el = document.createElement('div'); el.className = 'day';
+      el.textContent = isToday ? 'Today' : yest ? 'Yesterday' : new Date((s.last_active||0)*1000).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'});
+      box.appendChild(el);
+    }
+    const b = document.createElement('button'); b.className = 'srow' + (S.active?.key === s.id ? ' on' : '');
+    const srcBadge = (s.source && s.source !== 'desktop' && s.source !== 'tui') ? `<span class="badge">${esc(s.source)}</span>` : '';
+    const lanTag = S.myKeys.has(s.id) ? '<span class="badge lan">here</span>' : '';
+    b.innerHTML = `<div class="t">${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>
+      <div class="p">${esc((s.preview || '').slice(0, 70))}</div>
+      <div class="m">${s.is_active ? '<span class="dot"></span>' : ''}<span>${timeAgo(s.last_active || s.started_at || 0)}</span><span>${s.message_count || 0} msg</span>${srcBadge}${lanTag}</div>`;
+    b.onclick = () => openSession(s);
+    box.appendChild(b);
+  }
+  if (!S.sessions.length) box.innerHTML = `<div class="day" style="padding:20px 8px">${S.showArch ? 'no archived chats' : 'no sessions yet'}</div>`;
+  else if (!S.sessDone) renderSessFooter('load older sessions ↓');
+}
+// infinite scroll: fetch the next page when the list nears the bottom
+$('sesslist').addEventListener('scroll', () => {
+  if (document.getElementById('q').value.trim()) return;   // search results shown, not the list
+  const el = $('sesslist');
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 260) loadMoreSessions();
+});
+async function openSession(row) {
+  if (isMobile()) closeNav();
+  finishStream(true);
+  stopSpeak();
+  clearAttachmentChips();
+  const gen = ++S.viewGen;
+  S.active = { sid: null, key: row.id, title: row.title };
+  setTopTitle(row.title || 'Untitled');
+  $('topMeta').textContent = `${row.message_count || 0} messages · source ${row.source || '?'} · ${timeAgo(row.last_active || 0)}`;
+  $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
+  $('btnPin').textContent = row.pinned ? '📌 pinned' : '📌';
+  renderSessions();
+  stream.innerHTML = '<div style="text-align:center;color:var(--faint);padding:30px">loading…</div>';
+  try {
+    const r = await rpc('session.resume', { session_id: row.id, defer_history: true, omit_messages: true, close_on_disconnect: false });
+    if (gen !== S.viewGen) return;                     // user switched away mid-resume
+    S.active.sid = r.session_id;
+    S.mySids.add(r.session_id); S.myKeys.add(row.id);
+    S.subs.clear(); S.failedSubs = []; renderTray();
+    if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    applyThinking(r.session_id); loadSubagents();
+    const d = await api(`/api/session-messages?id=${encodeURIComponent(row.id)}&limit=500&order=oldest&inline_images=false`);
+    if (gen !== S.viewGen) return;
+    stream.innerHTML = '';
+    replayReset(); for (const m of (d.messages || [])) replayMessage(m);
+    if (!(d.messages||[]).length) renderEmpty();
+    scrollDown();
+  } catch (e) {
+    stream.innerHTML = '';
+    S.leaseFork = null;                   // switching chats; drop any armed auto-fork
+    leaseBubble('could not open: ' + e.message);
+  }
+}
+/* Replay rebuild: history rows carry reasoning_content, tool_calls and paired
+   role:'tool' result rows — rebuild the SAME .think/.tgrp/.tool markup the live
+   stream produces, so reopening a session shows thinking + tool cards, not flat text. */
+const replayTools = new Map();                    // tool_call_id -> <details class=tool>
+function replayReset() { replayTools.clear(); }
+function toolOutText(content) {
+  // persisted tool rows store raw result; unwrap the {"output": ...} envelope like the live summary does
+  if (typeof content !== 'string') return JSON.stringify(content ?? '', null, 1);
+  try { const j = JSON.parse(content); if (j && typeof j === 'object' && 'output' in j) content = typeof j.output === 'string' ? j.output : JSON.stringify(j.output, null, 1); } catch {}
+  return String(content);
+}
+function replayMessage(m) {
+  if (m.compacted) return;                       // pre-compression ancestors are hidden
+  if (m.role === 'tool') {                       // result row -> fill its call's card
+    const det = replayTools.get(m.tool_call_id);
+    if (det) {
+      let out = toolOutText(m.content);
+      if (m.tool_name && !det.querySelector('.name').textContent) det.querySelector('.name').textContent = m.tool_name;
+      det.querySelector('.out').textContent = out.slice(0, 4000) || '(no output)';
+    }
+    return;
+  }
+  if (m.role === 'system') return;
+  const role = m.role === 'user' ? 'user' : 'assistant';
+  let text = typeof m.content === 'string' ? m.content
+    : Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '';
+  const calls = (role === 'assistant' && Array.isArray(m.tool_calls)) ? m.tool_calls.filter(c => c && c.function) : [];
+  const think = role === 'assistant' ? (m.reasoning_content || m.reasoning || '') : '';
+  if (!text && !calls.length && !think) return;
+  if (role === 'user' && m.display_kind && m.display_kind !== 'user') return; // scaffold/notice rows
+  const { node } = msgNode(role, text);
+  if (!text && role === 'assistant') node.querySelector('.body').innerHTML = '';   // no caret artifact on history rows (msgNode streams one for empty text)
+  if (think) {                                    // collapsed thought panel, same as finishStream()
+    const det = document.createElement('details'); det.className = 'think';
+    det.innerHTML = `<summary>💭 thought process <span style="color:var(--faint)">${think.length} chars</span></summary><div class="tk"></div>`;
+    det.querySelector('.tk').textContent = think;
+    node.querySelector('.bubble').insertBefore(det, node.querySelector('.body'));
+  }
+  if (calls.length) {                             // one group per assistant row, same group markup
+    const g = document.createElement('details'); g.className = 'tgrp';
+    g.innerHTML = `<summary><span class="tn">⚙ ${calls.length} tool call${calls.length === 1 ? '' : 's'}</span><span class="tsub"></span></summary><div class="tbody"></div>`;
+    const tbody = g.querySelector('.tbody');
+    for (const c of calls) {
+      const name = c.function.name || 'tool';
+      let args = c.function.arguments || '';
+      if (typeof args !== 'string') args = JSON.stringify(args);
+      const det = document.createElement('details'); det.className = 'tool';
+      det.innerHTML = `<summary><span class="name">${esc(name)}</span><span class="arg">${esc(args.slice(0, 90))}</span></summary><div class="out">…</div>`;
+      if (c.id) { det.dataset.toolId = c.id; replayTools.set(c.id, det); }
+      tbody.appendChild(det);
+    }
+    const last = calls[calls.length - 1];
+    g.querySelector('.tsub').textContent = last.function?.name || '';
+    node.querySelector('.tools').appendChild(g);
+  }
+  stream.appendChild(node);
+}
+function rowTs(r) {
+  const t = r.last_active || r.updated_at || r.timestamp || r.started_at || 0;
+  return t > 1e11 ? t / 1000 : t;   // ms -> s
+}
+function short(m) { return String(m || '').replace(/.*[\\/]/, '').slice(0, 22); }
+
+/* ============================ actions ============================ */
+async function newSession() {
+  try {
+    finishStream(true);
+    clearAttachmentChips();
+    const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+    S.active = { sid: r.session_id, key: r.stored_session_id, title: null };
+    S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    S.subs.clear(); S.failedSubs = []; renderTray();
+    if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    applyThinking(r.session_id);
+    setTopTitle('New session'); $('topMeta').textContent = 'fresh session · ' + short(r.info?.model);
+    $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
+    stream.innerHTML = ''; renderEmpty();
+    renderSessions(); $('input').focus();
+  } catch (e) { stream.innerHTML = ''; const b = document.createElement('div'); b.className='msg sys'; b.innerHTML = `<span>new session failed: ${esc(e.message)}</span>`; stream.appendChild(b); }
+}
+/* Lease refusal ("This chat is open in another Hermes window...", "the desktop
+ * has it open", turn-lease claims) is detected by leaseRe. On a FAILED SEND it
+ * auto-forks immediately: branch_stored copies the transcript server-side (no
+ * lease needed), the fork opens here, and the rejected message is re-sent into
+ * it — the user's message never dies. Everywhere else it's a ⚠ bubble with a
+ * manual ⑂ Fork button. */
+const leaseRe = /another hermes window|in use by the desktop|session is in use|turn lease|open in another (?:hermes )?(?:window|app)/i;
+function leaseBubble(msgText, opts) {
+  const lease = leaseRe.test(msgText || '');
+  // auto-fork path: armed by send(); the settle step performs the fork
+  if (lease && opts?.auto && S.active?.key && S.active?.sid) {
+    S.leaseFork = { key: S.active.key, sid: S.active.sid, text: S.lastSend || '', at: Date.now() };
+    return;
+  }
+  const line1 = (msgText || '').split('\n')[0];
+  const b = document.createElement('div'); b.className = 'msg sys';
+  const wrap = document.createElement('div'); wrap.className = 'lease';
+  wrap.innerHTML = `<span>⚠ ${esc(line1)}</span>`;
+  if (lease && S.active?.key) {
+    const btn = document.createElement('button'); btn.className = 'forkbtn';
+    btn.textContent = '⑂ Fork this chat into a new one';
+    btn.onclick = () => forkCurrent(btn);
+    wrap.appendChild(btn);
+  }
+  b.appendChild(wrap); stream.appendChild(b); scrollDown();
+  // restore the just-cleared message so it never needs retyping
+  const inp = $('input');
+  if (S.lastSend && !inp.value.trim()) { inp.value = S.lastSend; autoGrow(); refreshSend(); inp.focus(); }
+}
+/* After a send that failed with a lease refusal: silently branch the locked
+ * chat and re-send the rejected text into the fork. Anything that goes wrong
+ * degrades to the classic bubble + manual fork button (message preserved in
+ * the composer), so the auto step can never eat the user's text. */
+async function settleLeaseFork() {
+  const f = S.leaseFork; S.leaseFork = null;
+  if (!f) return;
+  if (Date.now() - f.at > 10000) return;                 // stale — ignore
+  if (!S.active || S.active.sid !== f.sid) return;       // user moved on mid-send
+  const inp = $('input');
+  if (!f.text) { leaseBubble('session is in use by the desktop'); return; }
+  const b = document.createElement('div'); b.className = 'msg sys';
+  b.innerHTML = '<span>⑂ session locked in the desktop — forking…</span>';
+  stream.appendChild(b); scrollDown();
+  let r;
+  try {
+    r = await rpc('session.branch_stored', { parent_session_id: f.key, source: 'web' });
+  } catch (e) {
+    b.remove(); leaseBubble('This chat is open in another Hermes window. Fork failed: ' + e.message);
+    return;
+  }
+  const parentTitle = S.active.title || $('topTitle').textContent;
+  S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+  S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+  S.subs.clear(); S.failedSubs = []; renderTray();
+  if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+  applyThinking(r.session_id);
+  setTopTitle(S.active.title);
+  $('topMeta').textContent = 'forked copy · ' + short(r.info?.model);
+  stream.innerHTML = '';
+  try {
+    const d = await api(`/api/session-messages?id=${encodeURIComponent(r.stored_session_id)}&limit=500&order=oldest&inline_images=false`);
+    replayReset(); for (const m of (d.messages || [])) replayMessage(m);
+    if (!(d.messages || []).length) renderEmpty();
+  } catch { renderEmpty(); }
+  scrollDown(); loadSessions();
+  b.remove();
+  // re-send the rejected message into the fork (composer fallback if the send dies)
+  clearEmpty();
+  const { node } = msgNode('user', f.text);
+  stream.appendChild(node); scrollDown();
+  $('turnHint').textContent = 'starting…';
+  try {
+    let forkText = f.text;
+    if (S.attachments.length) {                 // attachments ride into the fork too
+      try {
+        await stageAll(S.active.sid);
+        const refs = consumeRefs();
+        if (refs.length) forkText = (f.text ? f.text + '\n\n' : '') + refs.join('\n');
+        S.sentAttachments = S.attachments.map(a => ({ ...a, sent: true })); S.attachments = []; S.attachSid = S.active.sid;
+        renderAttachments();
+      } catch {}
+    }
+    await rpc('prompt.submit', { session_id: S.active.sid, text: forkText, title_preview: f.text.slice(0, 60) });
+  } catch (e) {
+    finishStream(false);
+    const eb = document.createElement('div'); eb.className = 'msg sys';
+    eb.innerHTML = `<span>⚠ ${esc(e.message)}</span>`; stream.appendChild(eb);
+    if (!inp.value.trim()) { inp.value = f.text; autoGrow(); refreshSend(); inp.focus(); }
+  }
+}
+async function forkCurrent(btn) {
+  const parent = S.active?.key; if (!parent) return;
+  btn.disabled = true; btn.textContent = 'forking…';
+  try {
+    const r = await rpc('session.branch_stored', { parent_session_id: parent, source: 'web' });
+    const parentTitle = S.active.title || $('topTitle').textContent;
+    S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+    S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    S.subs.clear(); S.failedSubs = []; renderTray();
+    if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    applyThinking(r.session_id);
+    setTopTitle(S.active.title);
+    $('topMeta').textContent = 'forked copy · ' + short(r.info?.model);
+    stream.innerHTML = '';
+    try {
+      const d = await api(`/api/session-messages?id=${encodeURIComponent(r.stored_session_id)}&limit=500&order=oldest&inline_images=false`);
+      replayReset(); for (const m of (d.messages || [])) replayMessage(m);
+      if (!(d.messages || []).length) renderEmpty();
+    } catch { renderEmpty(); }
+    scrollDown(); loadSessions();
+    const inp = $('input'); if (S.lastSend) inp.value = S.lastSend;
+    autoGrow(); refreshSend(); inp.focus();
+  } catch (e) { btn.disabled = false; btn.textContent = '⑂ Fork this chat into a new one'; alert('fork failed: ' + e.message); }
+}
+async function send() {
+  const text = $('input').value.trim();
+  if (!text) return;
+  if (!S.active || !S.active.sid) { // lazily mint the session on first message
+    S.leaseFork = null;             // fresh session: an armed fork from the old chat is dead
+    try {
+      const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+      S.active = S.active || {};
+      S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
+      S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+      if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+      applyThinking(r.session_id);
+      $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
+      loadSessions();
+    } catch (e) { alert('gateway: ' + e.message); return; }
+  }
+  // allow-list guard: the two picks are the only models LAN sessions may run.
+  // Compare the ACTUAL id, not the pick — a session left on legacy bare
+  // `qwen3.8-27b` gets upgraded to the alias on send (bare id is OpenRouter-shadowable).
+  const want = $('modelSel').value === 'z-ai/glm-5.3-flash' ? 'z-ai/glm-5.3-flash' : 'qwen3.8-27b-local';
+  const cur = String(S.active?.model || '').toLowerCase();
+  if (cur !== want.toLowerCase()) { try { await setModel(want); } catch {} }
+  // queued attachments: ensure THIS sid's gateway queue holds them, then send
+  let sendText = text;
+  if (S.attachments.length) {
+    if (S.attachSid !== S.active.sid) {
+      try { await stageAll(S.active.sid); } catch (e) { alert('attach failed: ' + e.message); return; }
+    }
+    const refs = consumeRefs();
+    if (refs.length) sendText = (text ? text + '\n\n' : '') + refs.join('\n');
+    S.attachSid = S.active.sid;
+    S.sentAttachments = S.attachments.map(a => ({ ...a, sent: true }));
+    S.attachments = [];
+    renderAttachments();
+  }
+  const attNames = S.sentAttachments.map(a => a.name);
+  S.lastSend = text;
+  $('input').value = ''; autoGrow(); refreshSend();
+  clearEmpty();
+  const { node } = msgNode('user', text + (attNames.length ? '\n📎 ' + attNames.join('  ·  ') : ''));
+  stream.appendChild(node); scrollDown();
+  $('turnHint').textContent = 'starting…';
+  try {
+    const res = await rpc('prompt.submit', { session_id: S.active.sid, text: sendText, title_preview: (text || sendText).slice(0, 60) });
+    S.sentAttachments = []; renderAttachments();   // consumed by the turn: chips fade out
+    // Mid-turn sends don't block: the gateway applies display.busy_input_mode
+    // (interrupt → the live turn redirects with these words; steer → injected at
+    // the next tool boundary; queue/compression → runs as the next turn). Render
+    // what actually happened so the message never looks lost.
+    const st = res?.status;
+    if (st === 'steered' || st === 'redirected') {
+      $('turnHint').textContent = 'Hermes is thinking…';
+      sysNote(st === 'steered' ? '↪ steered into the live turn' : '↪ redirected the live turn');
+    } else if (st === 'queued') {
+      $('turnHint').textContent = 'queued — runs after this turn';
+      sysNote('⏳ queued — runs as soon as this turn finishes');
+    }
+  } catch (e) {
+    if (S.sentAttachments.length) {            // turn never ran: queue survives — chips back as pending
+      S.attachments = S.sentAttachments.map(a => ({ ...a, sent: false })); S.sentAttachments = []; S.attachSid = S.active.sid;
+      renderAttachments();
+    }
+    finishStream(false);
+    if (leaseRe.test(e.message || '') && S.active?.key) {
+      leaseBubble(e.message, { auto: true });   // arms settleLeaseFork below
+    } else {
+      const b = document.createElement('div'); b.className = 'msg sys';
+      b.innerHTML = `<span>⚠ ${esc(e.message)}</span>`; stream.appendChild(b);
+    }
+  }
+  await settleLeaseFork();
+}
+async function loadModel() {
+  try { const m = await api('/api/model'); $('modelTag').textContent = short(m.model); } catch {}
+}
+
+/* ============================ composer ============================ */
+const input = $('input');
+function autoGrow() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 220) + 'px'; }
+function refreshSend() { $('btnSend').disabled = !input.value.trim() || !S.wsReady; }
+input.addEventListener('input', () => { autoGrow(); refreshSend(); });
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$('btnSend').onclick = () => { send(); };
+
+/* ---- attachments: clipboard paste, drag-drop, and the 📎 picker (photo /
+ * camera / any file). Routing by kind: images ride `image.attach_bytes`,
+ * PDFs ride `pdf.attach` (gateway renders pages to queued images), anything
+ * else rides `file.attach` (data_url → staged file, `@file:` ref appended to
+ * the prompt). ---- */
+const MAXB = { image: 20 * 1024 * 1024, pdf: 45 * 1024 * 1024, file: 20 * 1024 * 1024 };
+function kindOf(f) {
+  const n = (f.name || '').toLowerCase();
+  if ((f.type || '').startsWith('image/')) return 'image';
+  if (n.endsWith('.pdf') || f.type === 'application/pdf') return 'pdf';
+  return 'file';
+}
+document.addEventListener('paste', (e) => {
+  if (e.defaultPrevented) return;
+  const items = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'));
+  if (!items.length) return;                        // plain text: normal paste
+  e.preventDefault();
+  for (const it of items) { const f = it.getAsFile(); if (f) addAttachment(f); }
+});
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) addAttachment(f);
+});
+async function addAttachment(file, forceKind) {
+  const kind = forceKind || kindOf(file);
+  if (file.size > MAXB[kind]) { alert(`${kind} too large (max ${Math.floor(MAXB[kind] / 1048576)} MB)`); return; }
+  const dataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.onerror = () => res(''); r.readAsDataURL(file); });
+  const b64 = dataUrl.split(',')[1] || '';
+  if (!b64) return;
+  const name = file.name || (kind === 'image' ? (file.type.includes('png') ? 'pasted.png' : 'photo.jpg') : kind === 'pdf' ? 'document.pdf' : 'file.bin');
+  const a = { kind, name, b64, dataUrl: kind === 'image' ? dataUrl : '', uploading: true };
+  S.attachments.push(a); renderAttachments();
+  if (!await ensureSidForAttach()) { S.attachments = S.attachments.filter(x => x !== a); renderAttachments(); return; }
+  try {
+    await stageAttachment(S.active.sid, a);
+    S.attachSid = S.active.sid;
+  } catch (e) {
+    S.attachments = S.attachments.filter(x => x !== a);
+    alert(`${kind} attach failed: ` + e.message);
+  }
+  a.uploading = false;
+  renderAttachments();
+}
+async function stageAttachment(sid, a) {
+  if (a.kind === 'image') {
+    const r = await rpc('image.attach_bytes', { session_id: sid, content_base64: a.b64, filename: a.name });
+    a.path = r.path;
+  } else if (a.kind === 'pdf') {
+    const r = await rpc('pdf.attach', { session_id: sid, content_base64: a.b64, filename: a.name });
+    a.paths = (r.pages || []).map(p => p.path); a.path = a.paths[0] || null;
+  } else {
+    const r = await rpc('file.attach', { session_id: sid, data_url: 'data:application/octet-stream;base64,' + a.b64, name: a.name });
+    a.path = r.path; a.ref = r.ref_text;
+  }
+  a.stagedSid = sid;
+}
+async function stageAll(sid) {                 // re-stage queue after lazy session create / fork
+  for (const a of S.attachments) await stageAttachment(sid, a);
+  S.attachSid = sid;
+}
+function consumeRefs() {                       // staged files must ride inside the prompt text
+  return S.attachments.filter(a => a.kind === 'file' && a.ref).map(a => a.ref);
+}
+async function ensureSidForAttach() {
+  if (S.active?.sid) return true;
+  try {
+    const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+    S.active = S.active || {};
+    S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
+    S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
+    return true;
+  } catch (e) { alert('gateway: ' + e.message); return false; }
+}
+function renderAttachments() {
+  const row = $('attachRow');
+  const all = [...S.attachments, ...S.sentAttachments];
+  if (!all.length) { row.classList.remove('show'); row.innerHTML = ''; return; }
+  row.classList.add('show'); row.innerHTML = '';
+  for (const a of all.slice(-6)) {
+    const ic = a.kind === 'image' && a.dataUrl ? `<img src="${a.dataUrl}" alt="">` : `<span class="ic">${a.kind === 'pdf' ? '📕' : '📄'}</span>`;
+    const c = document.createElement('div'); c.className = 'attchip' + (a.uploading ? ' uploading' : '');
+    c.innerHTML = `${ic}<span class="nm">${esc(a.name)}${a.uploading ? ' · uploading…' : ''}</span><span class="x">×</span>`;
+    c.querySelector('.x').onclick = () => detach(a);
+    row.appendChild(c);
+  }
+}
+async function detach(a) {
+  S.attachments = S.attachments.filter(x => x !== a);
+  S.sentAttachments = S.sentAttachments.filter(x => x !== a);
+  if (!a.sent && !a.uploading && S.attachSid && a.kind !== 'file') {
+    const paths = a.kind === 'pdf' ? (a.paths || []) : (a.path ? [a.path] : []);
+    for (const p of paths) { try { await rpc('image.detach', { session_id: S.attachSid, path: p }); } catch {} }
+  }
+  renderAttachments();
+}
+function clearAttachmentChips() {
+  S.attachments = []; S.attachSid = null; S.sentAttachments = [];
+  renderAttachments();
+}
+/* 📎 picker: mobile gets a Photo/Camera/File menu (camera row hidden on
+ * pointer:fine desktops, where 📎 opens the file picker directly). */
+$('btnAttach').onclick = (e) => {
+  e.stopPropagation();
+  if (matchMedia('(pointer:coarse)').matches) $('attachMenu').hidden = !$('attachMenu').hidden;
+  else $('filePick').click();
+};
+document.addEventListener('click', (e) => {
+  const m = $('attachMenu');
+  if (!m.hidden && !m.contains(e.target) && e.target.id !== 'btnAttach') m.hidden = true;
+});
+for (const btn of document.querySelectorAll('#attachMenu [data-pick]')) {
+  btn.onclick = () => { $(btn.dataset.pick).click(); $('attachMenu').hidden = true; };
+}
+if (!matchMedia('(pointer:coarse)').matches) $('miCam').style.display = 'none';
+for (const id of ['filePick', 'photoPick', 'camPick']) {
+  $(id).onchange = (e) => {
+    const force = id === 'camPick' ? 'image' : undefined;   // camera captures are always images
+    for (const f of e.target.files) addAttachment(f, force);
+    e.target.value = '';                                     // reselecting the same file must re-fire
+    $('attachMenu').hidden = true;
+  };
+}
+$('btnNew').onclick = () => { closeNav(); newSession(); };
+const isMobile = () => matchMedia('(max-width:780px),(pointer:coarse) and (max-width:900px)').matches;
+const closeNav = () => document.body.classList.remove('nav');
+$('btnMenu').onclick = () => document.body.classList.toggle('nav');
+$('scrim').onclick = closeNav;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
+$('btnStop').onclick = async () => {
+  if (!S.active?.sid) return;
+  try { await rpc('session.interrupt', { session_id: S.active.sid }); } catch {}
+  $('turnHint').textContent = 'interrupted';
+};
+/* Session-mutation fence (backend 11-x): every DELETE/PATCH on /api/sessions
+ * requires request_id (64-hex), expected_revision (row runtime_revision) and
+ * expected_generation. A stale fence is a plain 409 revision_conflict — refetch
+ * the row and replay the SAME request_id (receipt makes retries idempotent). */
+function rid() { const a = new Uint8Array(32); crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); }
+async function rowFence(id) {
+  try {
+    const d = await api(`/api/session?id=${encodeURIComponent(id)}`);
+    const s = d.session || d;
+    return { expected_revision: s.runtime_revision ?? 0, expected_generation: s.runtime_generation ?? 0 };
+  } catch { return { expected_revision: 0, expected_generation: 0 }; }
+}
+async function sessionFetch(id, method, body) {
+  const r = rid();
+  const call = async (f) => {
+    const qs = `id=${encodeURIComponent(id)}&request_id=${r}&expected_revision=${f.expected_revision}&expected_generation=${f.expected_generation}`;
+    const opt = { method };
+    if (body) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify({ ...body, ...f, request_id: r }); }
+    return fetch(`/api/session?${qs}`, opt);
+  };
+  let res = await call(await rowFence(id));
+  if (res.status === 409) {
+    const j = await res.json().catch(() => ({}));
+    if (String(j.detail || '').includes('revision_conflict')) res = await call(await rowFence(id));
+  }
+  return res;
+}
+$('btnRename').onclick = async () => {
+  const t = prompt('Session title:', S.active?.title || $('topTitle').textContent);
+  if (!t) return;
+  sessionFetch(S.active.key, 'PATCH', { title: t }).then(loadSessions);
+  S.active.title = t; setTopTitle(t);
+};
+$('btnPin').onclick = () => {
+  const row = S.sessions.find(s => s.id === S.active?.key); const pinned = !(row?.pinned);
+  sessionFetch(S.active.key, 'PATCH', { pinned }).then(loadSessions);
+};
+$('btnDel').onclick = async () => {
+  if (!confirm('Delete this session for good (also disappears from the desktop)?')) return;
+  sessionFetch(S.active.key, 'DELETE').then(() => {
+    S.active = null; setTopTitle('New session'); $('topMeta').textContent = '';
+    $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = 'none';
+    renderEmpty(); loadSessions();
+  });
+};
+let qTimer = null;
+$('q').addEventListener('input', () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(async () => {
+    const q = $('q').value.trim();
+    if (!q) { loadSessions(); return; }
+    try {
+      const d = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=30');
+      renderSearch(d.results || []);
+    } catch {}
+  }, 350);
+});
+function renderSearch(results) {
+  const box = $('sesslist'); box.innerHTML = '';
+  const seen = new Set();
+  for (const r of results) {
+    const id = r.session_id || r.id; if (!id || seen.has(id)) continue; seen.add(id);
+    const b = document.createElement('button'); b.className = 'srow';
+    const snip = String(r.snippet || '').replace(/>>>/g, '').replace(/<<</g, '').slice(0, 90);
+    b.innerHTML = `<div class="t">${esc((r.title || id).slice(0, 44))}</div><div class="p">${esc(snip)}</div>
+      <div class="m"><span>${timeAgo(rowTs(r))}</span><span class="badge">${esc(r.source||'?')}</span></div>`;
+    b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r) });
+    box.appendChild(b);
+  }
+  if (!seen.size) box.innerHTML = '<div class="day" style="padding:20px 8px">no matches</div>';
+}
+$('btnThink').onclick = async () => {
+  S.thinkOn = !S.thinkOn; localStorage.setItem('lanthink', S.thinkOn ? '1' : '0');
+  paintThinkBtn();
+  if (S.active?.sid) await applyThinking(S.active.sid);
+};
+$('modelSel').onchange = () => setModel($('modelSel').value);
+$('bannerAct').onclick = () => $('loginBox').showModal();
+$('loginCancel').onclick = () => $('loginBox').close();
+$('loginGo').onclick = async () => {
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('loginUser').value, password: $('loginPass').value }) });
+  if (r.ok) { $('loginBox').close(); $('banner').classList.remove('show');
+    if (S.ws) S.ws.close(); connectWS(); loadSessions(); }
+  else alert('Login failed: ' + ((await r.json()).error || r.status));
+};
+
+/* ============================ boot ============================ */
+renderEmpty();
+refreshSend();
+(async () => {
+  try {
+    const h = await api('/api/health');
+    if (h.wants_login) { $('banner').classList.add('show'); $('bannerTxt').textContent = 'Backend credentials are not configured on the proxy — sign in once to store them.'; $('loginBox').showModal(); }
+  } catch {}
+  connectWS();
+  loadSessions();
+})();
+setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refresh
+
+/* Mobile bfcache: Chrome freezes backgrounded tabs, the 25s backstop is
+ * throttled to a crawl, and the WS is often half-dead on restore — the list
+ * then shows stale content until the browser is force-restarted. On every
+ * restore/visibility regain: reconnect if the socket is not open and
+ * refresh the session list immediately. */
+let _verCheckAt = 0;
+async function checkBuild(manual) {
+  const now = Date.now();
+  if (!manual && now - _verCheckAt < 60000) return;   // min 60s between polls
+  _verCheckAt = now;
+  try {
+    const r = await (await fetch('/api/version', { cache: 'no-store' })).json();
+    if (r.build && APP_BUILD && r.build !== APP_BUILD) location.reload();  // new deploy landed — resurrect
+  } catch { /* offline/gate — ignore */ }
+}
+setInterval(() => checkBuild(false), 300000);   // 5 min while a long-lived tab idles
+function resumeRefresh() {
+  if (document.visibilityState !== 'visible') return;
+  checkBuild(true);
+  if (!S.ws || S.ws.readyState !== 1) {
+    S.wsGen++;               // invalidate any pending reconnect timer
+    connectWS();             // gateway.ready on the new socket reloads sessions
+  }
+  loadSessions();
+}
+document.addEventListener('visibilitychange', resumeRefresh);
+window.addEventListener('pageshow', (e) => { if (e.persisted) resumeRefresh(); });
+</script>
+</body>
+</html>

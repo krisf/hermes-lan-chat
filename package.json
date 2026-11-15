@@ -1,0 +1,15 @@
+{
+  "name": "hermes-lan-chat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Slim LAN chat front-end for the Hermes gateway (headless `hermes serve` backend)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "marked": "^15.0.12",
+    "ws": "^8.18.0",
+    "@highlightjs/cdn-assets": "^11.11.1"
+  }
+}

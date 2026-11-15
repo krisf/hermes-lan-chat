@@ -1,0 +1,423 @@
+# hermes-lan-chat
+
+A pretty LAN chat UI for the Hermes gateway on this box — run it from any device
+on the home network. Sessions live in the same gateway store as the desktop app
+and the built-in web dashboard: create new ones here, or open any existing
+session and keep chatting; the desktop picks it up on refresh. No conflicts —
+`session.resume` with `close_on_disconnect:false` shares a session rather than
+grabbing a display lease, so nothing gets pushed out of the desktop app.
+
+## Run
+
+Use the redeploy helper — it rebuilds, preserves credentials from the running
+container into `~/.hermes/secrets/hermes-lan-chat.env` (chmod 600), and recreates:
+
+```bash
+bash redeploy.sh
+```
+
+Manual equivalent (creds via `--env-file`, never inlined):
+
+```bash
+docker build -t hermes-lan-chat:latest .
+docker run -d --name hermes-lan-chat --restart unless-stopped -p 8898:8898 -p 8899:8899 \
+  --env-file ~/.hermes/secrets/hermes-lan-chat.env \
+  -e BACKEND=http://100.120.40.115:9119 \
+  -e HTTPS_CERT=/certs/cert.pem -e HTTPS_KEY=/certs/key.pem \
+  -e STT_URL=http://172.17.0.1:8321/transcribe \
+  -e MIC_URL=https://192.168.0.8:8899 \
+  -v /home/ubuntu/projects/hermes-lan-chat/certs:/certs:ro \
+  hermes-lan-chat:latest
+```
+
+> **LAN front gate (2026-10-17):** browsers must pass basic-auth (`CHAT_USER`/`CHAT_PASS`)
+> before any page/API/WS access — without these env vars the gate is DISABLED and the
+> proxy is an open agent-drive on the LAN. `LAN_USER/LAN_PASS` are the proxy→backend
+> dashboard creds, NOT the client gate. Always pass both pairs via `--env-file` on rebuild.
+
+Open `http://192.168.0.8:8898` from any LAN device.
+
+## Voice (two-way, CPU-only, all local)
+
+Speak to Hermes (whisper) and hear spoken replies (Qwen3-TTS). Nothing leaves the box.
+
+- **Use for voice:** `https://ubuntu-ms-7e56.tailf4a34e.ts.net:8899` (tailnet) or
+  `https://192.168.0.8:8899` (LAN). The browser blocks `getUserMedia` on plain
+  http, so the mic needs this HTTPS listener (self-signed cert in `certs/`,
+  SANs: both IPs + ts.net FQDN — accept the warning once). Plain `:8898`
+  still works for everything except the mic, and pressing 🎙 there shows the
+  HTTPS hint instead of silently dying.
+- **:8899 scheme-sniffing (2026-10-19):** Chrome auto-prefixes a typed
+  `100.120.40.115:8899` with `http://`; the old TLS server dropped such
+  connections silently (= the phone's `ERR_EMPTY_RESPONSE` dead page). The
+  public port now runs a `net.Server` front that 301s plaintext HTTP to the
+  same path on https and pipes TLS records to an internal loopback
+  `https.Server`. Gotcha: modern Node terminates TLS at the listen handle
+  (libuv secure listener), so `tls.Server#addConnection` /
+  `emit('connection', rawSocket)` on an `https.Server` are dead ends — pipe
+  bytes instead. Side effect: `[audio-bridge]` log lines for TLS legs show
+  `from 127.0.0.1` (pipe hop); info-only, nothing gates on source IP.
+- **STT:** `stt_sidecar.py` — faster-whisper `small.en` (int8, CPU; was `small`
+  until the 2026-10-25 latency pass — English-only decoder is ~0.37 s/turn faster
+  with no accuracy loss on this user's audio), systemd user
+  unit `hermes-stt.service` on `172.17.0.1:8321` (docker bridge only, not
+  LAN-routable). The proxy routes `/api/audio/transcribe` here when `STT_URL`
+  is set. Measured 2026-10-25: 0.48 s (2 s clip) / 0.58 s (8.5 s) / 0.64 s (10 s).
+  Both voice units run `MemorySwapMax=0` — the models used to page out after idle
+  (TTS first request 1.15 s cold vs 0.15 s resident).
+  *Why not gateway STT:* serve-ts's cached `faster_whisper` was built against
+  av 19 which dropped the `metadata_errors` kwarg (500s); the venv is patched
+  (`av<19` + `audio.py` guard) so the bundled path also works from any process
+  started after serve-ts's next natural restart. serve-ts itself must NOT be
+  restarted casually — live agent sessions run inside it.
+  **INCIDENT 2026-11-14 — voice died silently for 11 days, two independent
+  causes:** (1) `hermes-stt.service` ExecStart pointed at a **Hermes-managed uv
+  env** (`installs/5f0a1ff4045d044e/environments/d34238d0…/venv`). A Hermes
+  update on 11-03 garbage-collected that env → `status=203/EXEC` crash loop
+  (90,000+ restarts, invisible unless you look), and the `small.en` weights were
+  gone from the HF cache too. Now pinned to a **project-local venv**,
+  `projects/hermes-lan-chat/.venv-stt` (faster-whisper 1.2.1 + `av<19`, Python
+  3.13) that no Hermes install touches — never point a voice unit at
+  `installs/<hash>/environments/*` again. (2) The container had been recreated
+  by hand that morning **without `-p 8899:8899` and without the
+  `-v …/certs:/certs:ro` mount**, so the HTTPS/mic origin never came up (the
+  app logs no error — it just doesn't print the `HTTPS listening` line).
+  Recreate only via `redeploy.sh`, which carries both flags.
+  Post-mortem checks: `systemctl --user show -p NRestarts hermes-stt.service`
+  (a big number = crash loop), `curl 172.17.0.1:8321/health`, and
+  `/api/health` → `secure_origin` / `stt` fields. Gateway-DIRECT STT
+  (`:9119/api/audio/transcribe`, used by hermes-relay-style clients) is still
+  down: the live serve env has no `faster_whisper` at all since the 11-03
+  update, so it needs the package reinstalled into the live env **plus** a
+  serve-ts restart (user-run — sessions live inside it). The proxy path is
+  unaffected: it routes to the sidecar.
+- **TTS:** gateway TTS provider `qwen3` — Qwen3-TTS 0.6B CustomVoice (voice
+  `serena`) on CPU via the resident `hermes-tts-qwen3.service` daemon
+  (qwentts.cpp, 127.0.0.1:8234); plugin `qwen3-tts` streams 24 kHz PCM.
+  First audio ~0.4 s after the first token (measured). Piper retired 2026-10-19.
+- **Reasoning during calls (updated 2026-10-25):** 📞 call mode pins the session's
+  reasoning to **`none` — thinking disabled** for the duration of the call, via the
+  `⚡/🧠` button in the call controls (`config.set {session_id, key:'reasoning'}`;
+  session-scoped — global `agent.reasoning_effort` stays xhigh). Hang-up restores the
+  pre-call effort. Measured on :8180 with a warm prompt: `none` = 0 reasoning tokens,
+  first content token at **60–80 ms**; `low` = 13–22 reasoning tokens and **0.52 / 0.95 /
+  3.43 s** to first content across three reps (this variance was the lag you felt);
+  `xhigh` (pre-10-22) burned a full 4096-token budget (25.7 s turns). Tap 🧠 mid-call
+  when a turn needs real tool chains / maths. Regression: `node test/reasoning-call.js`
+  (asserts none→low→none, session scope, no global bleed, config.yaml byte-unchanged,
+  restore). If the pre-call effort read fails, the session keeps the pin until `/new`.
+- **UI — 📞 Call mode (mobile-first, one tap):** full-screen call layer with a
+  pulsing state ring — warm → listen → think → speak. Tap 📞, talk, it
+  transcribes (browser VAD ends the utterance at **0.6 s** of silence as of
+  2026-10-25; was 0.85 s), submits
+  the text as a normal prompt, then **streams the agent's reply into
+  `/api/audio/speak-stream`** — sentences are cut server-side and streamed as
+  PCM while the
+  model is still generating, so first audio lands mid-reply. **Barge-in:**
+  talking while it speaks stops playback, captures the interrupting utterance,
+  and sends it as the next prompt; LISTEN re-arms automatically after every
+  spoken reply (or TTS failure — the loop never wedges). 🔇 mutes output,
+  hang-up ends the call and leaves the text transcript in the chat.
+- **UI — legacy:** 🎙 dictation pill (auto-send) + header 🔊 auto-speak toggle
+  still work for quick desktop use; call mode supersedes the old hands-free
+  pill on mobile.
+- **One-time device setup:** open `/mic-setup` on the HTTPS listener, download
+  the self-signed cert (`/cert.pem`), trust it (iOS: Settings → General →
+  About → Trust Certificates; Android/Chrome: accept the warning once), then
+  use `https://192.168.0.8:8899` (LAN) or the ts.net FQDN (tailnet). Pressing
+  📞/🎙 on plain http shows the HTTPS hint instead of silently dying.
+- **Tests:** `node test/voice-e2e.js` (proxy↔backend voice legs),
+  `node test/call-loop.js` (chat WS → speak-stream round-trip, re-transcribed
+  for verification), `node test/chrome-call-smoke.js` (headless-Chrome:
+  secure-context guard, call boot, streaming playback, barge-in, teardown).
+
+### Call latency budget — measured 2026-10-25 (per turn, warm, one card, :8180 live)
+
+| stage | measured | note |
+|---|---|---|
+| trailing-silence wait (client VAD `CT.stopMs`) | 600 ms | was 850; still the biggest *tunable* constant |
+| whisper STT (2 s / 8.5 s utterance) | 480 / 580 ms | `small.en`; `small` was 790/930, `base` 300/380 (accuracy loss), `turbo` 3400 (CPU-hostile) |
+| upload + base64 to sidecar | ~20 ms | LAN/localhost, 32 kB per audio-second |
+| gateway → :8180 TTFT (prefix-cache warm) | 60–90 ms | prompt ~84 k chars; cold prefill = 2.6 k tok/s ⇒ a *new* session's first turn pays ~8 s |
+| reasoning before the first spoken word | **0** (default) / 520–3400 at `low` | calls pin `none` since 2026-10-25; `low` = 13–22 reasoning tokens (what made calls feel laggy); 🧠 re-enables per call |
+| first sentence cut (chunker `min_len`) | ~310 ms | 20 chars ≈ 20 tok @ 64 tok/s decode |
+| TTS first PCM | 150–230 ms | resident; 1150 ms if the daemon had paged out (fixed: `MemorySwapMax=0`) |
+| playback start | ~30 ms | 30 ms schedule offset; context is `latencyHint:'interactive'` since 2026-10-25 |
+
+⇒ typical **≈1.7 s** silence-to-voice in fast mode (was ~2.9 s before this pass, and
+~2.4 s after the daemon fixes alone); worst case ≈2.2 s + reasoning whenever 🧠 is on.
+Floor already reached: engine TTFT, TTS TTFB, decode rate (64 tok/s) and proxy hops are
+all ≤ 0.3 s — no headroom left there.
+
+Shipped 2026-10-25 (container rebuilt, `voice-e2e` / `call-loop` / `chrome-call-smoke` /
+`reasoning-call` all green afterwards):
+1. **Call-mode reasoning pinned to `none`** (was `low`), with a `⚡/🧠` toggle in the
+   call controls: −0.5…−3.3 s per turn; near-floor when off.
+2. `CT.stopMs` 850 → 600 (−250 ms), `CT.coolMs` 550 → 250, warm-up `ignoreUntil`
+   900 → 500 and call-start 600 → 400 (−650 ms of take-a-turn dead air).
+3. `AudioContext({latencyHint:'interactive'})` (−20…40 ms). The context rate stays
+   device-native on purpose: the mic worklet captures at `ctx.sampleRate` and a 24 kHz
+   context would downgrade capture 1.5:1 for no playback win (`createBuffer` at 24 kHz
+   already resamples in the browser).
+
+Still open:
+4. **First turn of a *fresh* session costs ~7.7 s** before the first spoken word —
+   `agent.log` for a new web session: `in=36332 … cache=2048/36332 (6%) latency=7.7s`
+   vs `in=114540 … cache=108544 (95%)` on a warm one. Nothing to do with voice: it is
+   the 36 k-token system prompt paying cold prefill. Workaround = start calls in an
+   existing chat (don't tap + New); fixing it means making the prompt head stable
+   across sessions (core change, needs a serve restart — user-gated).
+5. Structural: speculative submit — fire STT 300 ms into the endpoint window and abort
+   if speech resumes (−550 ms typical); or streaming whisper (LocalAgreement) to
+   overlap transcription with speech (−400…600 ms, real work).
+
+
+## How it works
+
+The browser talks only to this proxy; the proxy holds the dashboard
+credentials. Two reasons it must exist:
+
+1. `hermes serve` has DNS-rebinding protection — it 403s requests whose `Host`
+   header isn't its own bind address. A LAN browser can't set that header, the
+   proxy can (Node's `server.setHeader('host', …)`).
+2. Credentials + cookies stay server-side instead of in every device's browser.
+
+### Auth chain (verified live)
+1. `POST /auth/password-login` `{provider:"basic", username, password}` →
+   sets cookie `hermes_session_at` (and `_c` CSRF token).
+2. `GET /api/auth/ws-ticket` → one-time ticket for the WS upgrade
+   (`/api/ws?token=<ticket>`, single-use; on WS reconnect the proxy re-mints it
+   via `POST /api/auth/ws-ticket` with the session cookie).
+3. REST uses the cookie; the WS carries the ticket. All forwarded with
+   `X-Client-Kind: web` so the gateway doesn't treat it as another desktop.
+
+### Chat protocol
+The proxy pipes browser `WS /ws` ↔ backend `WS /api/ws` raw (JSON-RPC 2.0 +
+event frames), so the UI speaks the gateway natively:
+- `session.create {source:'web', close_on_disconnect:false}` — new session
+- `session.resume {session_id, defer_history:true, close_on_disconnect:false}`
+  — co-open an existing one (works even while the desktop has it open)
+- `prompt.submit {session_id, text}` — send; deltas stream via
+  `message.start/delta/complete`, tools via `tool.start/complete`,
+  auto-title via `session.title` (keyed by the **stored** session id)
+- `session.interrupt {session_id}` — stop button
+
+History/rename/pin/delete use REST through the proxy:
+`GET /api/session-messages`, `PATCH/DELETE /api/session`, search via
+`/api/search`, status via `/api/model` + `/api/sessions`.
+
+## Notes
+
+### Archived chats (why sessions "disappear") + 🗄 toggle
+A chat can leave the list WITHOUT deletion: `archived=1` (soft-hide). Sources:
+the official desktop app's Archive action (deliberate; `auto_archived=0`), CLI
+`hermes sessions archive`, or the backend auto-archiver (off by default here).
+The list endpoint excludes archived by default — 2026-11-14: nine web chats
+from the last 4 days vanished this way (user saw "none of today's sessions").
+Restore via the production writer, never raw SQL:
+`with SessionDB() as db: db.set_session_archived(sid, False, notify=False)`
+(no CLI unarchive flag exists). The UI now has a **🗄 archived** toggle under
+search: pages `archived=only` through the same infinite scroll, badge shows
+the count. Server-side honesty guards in the `GET /api/sessions` branch: the
+backend force-injects PINNED active chats into `archived=only` results (rows
+carry `archived:false`) — dropped there; and runtime-log mirrors are keyed off
+the `local-<sha>` **id** (their `source` copies the original row, e.g. `gui`,
+so source-only checks miss archived mirrors).
+
+### Sidebar pagination (infinite scroll)
+The backend list endpoint (`/api/sessions`) caps pages at 100 **and** (since
+the 11-x backend update) merges unstable `local-*` runtime-mirror rows onto
+every page, ignores/expands `limit`, and shuffles `order=recent` windows while
+sessions are live — naive offset paging duplicates and drops rows. The proxy
+branch for `GET /api/sessions` therefore: forces `order=created` (stable;
+`filterList` restores pinned-first + recency display order), advances the
+backend offset by the REQUESTED page size (100, not returned length — pages
+arrive inflated by merged locals), dedupes by id across pages, stops when a
+page yields zero new ids, and only then applies the visibility filters and
+slices by the CLIENT offset (so filtering can never leave a page short).
+Response carries `{total, has_more}`. Clients page at `limit=100`:
+`loadMoreSessions()` fires from a `#sesslist` scroll sentinel (~260px from
+bottom), appends with id-dedupe, and stops on `has_more:false`; the 25s
+backstop refresh re-fetches `max(100, loaded)` so scrolled depth survives
+refreshes. Scroll sentinel is suppressed while search results are displayed.
+
+#### What `local-<sha>` rows really are (fixed 11-14 — an earlier "hide all local-" rule ate real chats)
+`local-*` ids cover THREE populations; `source` is irrelevant to the
+distinction (it copies the originating client: 'local', 'gui'…):
+1. **True runtime mirrors** of a stored session — marked by
+   `parent_session_id` pointing at the stored row (title gets a ` #N` suffix).
+   Hidden (not resumable, duplicate).
+2. **Empty shells** — 0 messages, abandoned runtime handles. Hidden (noise).
+3. **Canonical `local`-platform chats** — real titled, resumable sessions
+   started from agent panes/CLI (90 in a typical 2-week window: e.g.
+   "Qwen promo for Hermes usage", "Prune plex library…"). **Must be listed.**
+   An over-broad hide rule silently deleted these from the UI on 11-14 — the
+   user noticed a missing chat; never widen this filter again.
+`isRuntimeRow` therefore hides a `local-` row only when it has
+`parent_session_id` OR `message_count === 0`. Cron rows (`source/created_source
+=== 'cron'`, incl. ~1000/2wk cron `local-*` rows) are hidden by `isCronRow`.
+
+### Code syntax highlighting
+highlight.js v11 (`@highlightjs/cdn-assets` npm dep — the plain `highlight.js`
+npm package ships NO prebuilt browser files in v11). The proxy vendors
+`/vendor/highlight.min.js` + `/vendor/hljs.css` (github-dark theme,
+`max-age=86400`); the client highlights **inside `mdToHtml` at string level**
+(extract `<pre><code class="language-x">`, textarea-unescape, `hljs.highlight`
+with `ignoreIllegals`, re-embed with `class="hljs …"`) — same trick as the copy
+buttons, so live streaming, mid-stream partial fences, and history replay all
+get identical markup. Unknown fence language → `highlightAuto` only under 5 KB;
+blocks > 60 KB stay plain (streaming cost). CSS override
+`.codewrap .hljs{background:transparent}` keeps the app's own pre chrome — the
+theme only supplies token colors. Copy buttons unaffected (they read
+`innerText`, spans are transparent to it).
+
+### Attachments (📎 / paste / drag-drop)
+By kind: images → `image.attach_bytes` (≤20 MB client / 25 MB gateway; queued,
+auto-consumed by the next `prompt.submit`); PDFs → `pdf.attach` (≤45 MB; the
+gateway renders pages into the same image queue); everything else →
+`file.attach` (`data_url` base64 → staged into the session workspace; the
+returned `@file:` **ref must be appended to the prompt text** by the client —
+the gateway then inlines the file content as "Attached Context"). Mobile 📎
+opens a Photo / Camera (`capture=environment`) / File menu; desktop 📎 opens
+the file picker directly (camera row hidden unless `pointer:coarse`). Chips:
+thumbnail for images, 📕/📄 icons otherwise; `×` detaches via `image.detach`
+(images + pdf pages; files just drop the chip — staged files are harmless).
+Queues re-stage automatically when the sid changes (lazy create, lease fork).
+
+### History replay fidelity
+Reopening a session rebuilds the **same** markup the live stream produces, from the
+persisted rows (`/api/session-messages`): `reasoning_content` → collapsed
+"💭 thought process" panel, `tool_calls[]` → `⚙ N tool calls` group with one card
+per call, and each `role:'tool'` row is paired back to its card by `tool_call_id`
+to fill the output block. Empty-text assistant rows get no streaming caret.
+(Old versions flattened all of this to `_ran tool, tool_` text — the
+"formatting lost when going back" bug.)
+
+### Gate login fields
+`POST /gate/login` takes a **form** body with fields `user`/`pass` (not JSON, not
+`username`/`password`). Programmatic clients can instead send
+`Cookie: hc_gate=<sha256("hermes-lan-chat:gate:<user>:<pass>")>` or HTTP basic.
+The inner `/api/login` (proxy→backend session) is separate and does take JSON
+`{username, password}`.
+- **Front gate (`CHAT_USER`/`CHAT_PASS`)**: unauthenticated browser requests
+  get an HTML login page (`POST /gate/login` → `hc_gate` cookie, 30 days,
+  HttpOnly/Lax); HTTP Basic is still accepted in parallel for scripts/clients.
+  This replaced Basic-only gating because **managed enterprise browsers (GC
+  Edge policy) suppress the native basic-auth dialog** and just render the raw
+  `401 authentication required` body — no way to sign in. Non-HTML Accept
+  headers (curl/fetch) still get the plaintext 401. The WS upgrade shares
+  `gateOk`, so the cookie covers `/ws` too.
+- **Mobile tab restore (stale-list fix):** Chrome freezes backgrounded mobile
+  tabs — the 25s backstop refresh throttles to ~1/min and the WS dies silently
+  (no `onclose`), so reopening a tab painted the stale cached list until the
+  browser was fully killed. `visibilitychange` + `pageshow(persisted)` now call
+  `resumeRefresh()`: reconnect when `S.ws.readyState !== 1` (bump `S.wsGen` to
+  invalidate old reconnect timers) and `loadSessions()` immediately. Server
+  side: 30s WS ping sweep + `terminate()` on missing pong turns half-dead
+  sockets into a real `onclose` → auto-reconnect.
+- **Stale-tab resurrection (deploys go live instantly):** browsers resurrect
+  tabs from memory — a reopened tab runs the OLD app.js indefinitely, so new
+  features look "not deployed" (this is why mobile needed a full Chrome kill).
+  The server injects `<meta name="app-build">` (sha of index.html) and serves
+  `GET /api/version`; the client's `checkBuild()` compares them on every tab
+  resume + every 5 min and `location.reload()`s itself when the server build
+  changed. A redeploy now reaches every open tab within one resume, no cache
+  tricks needed. (index.html itself ships `Cache-Control: no-store`.)
+- **Render leak guard:** the gateway broadcasts events for *every* session this
+  socket has attached (sidebar switching keeps streams flowing). The UI paints
+  only when `event.session_id === active runtime sid` — background/other-window
+  sessions can't bleed deltas, thinking, tool rows, errors, tray rows, or title
+  changes into the session on screen. They just refresh the sidebar (debounced
+  `sessions.changed`-style), so you can click over and see the live tail.
+- **Lease-refusal fork button:** when the gateway refuses a send because the
+  chat is open in another Hermes window ("This chat is open in another Hermes
+  window/terminal…", "in use by the desktop", turn-lease claims — see
+  `leaseRe`), the UI **auto-forks on the spot**: `session.branch_stored` copies
+  the transcript server-side (doesn't touch the other window's lease), the
+  "(branch)" copy opens here, and the rejected message is **re-sent into the
+  fork automatically** — the message never dies. If the auto-fork step itself
+  fails it degrades to the ⚠ bubble + manual **⑂ Fork this chat into a new
+  one** button with the text restored in the composer. A failed `session.resume`
+  on a locked chat offers the same manual fork button. Gotcha:
+  `session.branch_stored` has a strict param schema — only
+  `parent_session_id, source, cols, cwd, idempotency_key`; sending
+  `close_on_disconnect` gets an "Extra inputs are not permitted" rejection.
+- **List ordering:** pinned sessions are hoisted to the top under a "📌 Pinned"
+  header (proxy re-sorts; recency alone can't bury them — the backend also
+  back-fills pinned rows past the page limit). Toggle with the 📌 button in the
+  top bar (`PATCH /api/session {pinned:true}`).
+- **Cron sessions are hidden** from the list and search on every view
+  (`source === 'cron'` — they're unattended job runs and cluttered the list).
+- **Visibility rule:** sessions about ComfyUI / contact-sheet analysis (title
+  or preview matches `comfyui|comfy ui|contact sheet`, case-insensitive) are
+  **hidden on the LAN view** and fully visible when the site is opened via the
+  **Tailscale address** (100.64.0.0/10). Enforced in server.js by the request
+  Host header — covers the session list and search (search matches only actual
+  comfy sessions, not unrelated sessions whose tool output happens to mention
+  the words), and can't be bypassed client-side.
+- **Model picker** is a hard allow-list of four (11-14): `Maple (local)`
+  (**`qwen3.8-27b-local`**, default — display name only, alias unchanged),
+  `GLM 5.3 Flash · nano-gpt` (z-ai/glm-5.3-flash),
+  `Qwen4 Max Preview · Alibaba` (`qwen4-max-preview --provider alibaba-token-plan`)
+  and `DeepSeek V4.1 Flash 1017 · Alibaba`
+  (`deepseek-v4.1-flash-1017 --provider alibaba-token-plan`).
+  The Alibaba lane rides the local Token Plan bridge (:8757; its night-rate
+  discount gate answers with a clear `night_gate_closed` error outside the
+  09:00–19:00 EST window — that is the bridge, not the app). Switch =
+  `config.set {key:'model', value:'<model> [--provider …]', session_id}`.
+  If another client (desktop) switches the session to an off-list model, the
+  picker shows `⚠ …→ will switch` and the next send re-applies your pick.
+  - **Do not reintroduce the bare id `qwen3.8-27b`** (2026-10-28): it is also a
+    public OpenRouter model id (`qwen/qwen3.8-27b`), so when :8180 is down the
+    provider resolver silently reroutes the session to metered OpenRouter and
+    pins it there. The alias `qwen3.8-27b-local` matches no external catalog, so
+    an outage fails loudly instead of billing. The send guard compares the
+    session's ACTUAL id, so sessions left on the legacy bare name are upgraded
+    to the alias on their next message. `~/.hermes/scripts/local-engine-guard.py`
+    (cron `local-engine-guard`, */2) alerts if anything still bills OpenRouter.
+- **💭 button** streams the model's chain of thought: sends
+  `config.set {key:'reasoning', value:'show'/'hide', session_id}` on
+  open/toggle (persisted per-browser in localStorage). Thinking renders as a
+  live "thinking…" panel that collapses to "thought process (N chars)" when
+  the turn ends.
+- **Background tasks tray** appears above the composer while a session has
+  subagents running (seeded via `subagent.list` on open, kept live by
+  `subagent.*` events). Each card: goal, live tool count/last tool, `log` (tail 16KB of the
+  child transcript), `✕` (interrupt that child only), duration/summary when
+  done, failed async delegations from the durable store.
+- `source:'web'` sessions appear in the desktop's list like any other (it only
+  hides `subagent`/`tool` sources) — intended.
+- No CSRF header is needed on proxied POSTs: every request carries the same
+  Origin/sec-fetch pair the backend already checked at page load.
+- `LAN_USER/LAN_PASS` unset → app serves, WS shows a sign-in modal
+  (`wants_login:true` in `/api/health`), stored in the container on submit.
+- Rebuild after edits: `docker build -t hermes-lan-chat:latest . && docker rm -f
+  hermes-lan-chat && docker run …` (creds as above, or stash them in a
+  `--env-file`).
+
+## Voice daemon facts (absorbed from memory 2026-10-21)
+- TTS voice swap = config line `tts.voice=ryan` (voice swap = edit that one line).
+- Voice discovery is HOT — no gateway restart needed to pick up STT/TTS daemons.
+- piper TTS is RETIRED (qwen3-tts replaced it).
+
+## Voice-not-working triage (proven 2026-10-22)
+Server stack health = quick proofs:
+- TTS: `curl -X POST 127.0.0.1:8234/v1/audio/speech -d '{"model":"qwen3-tts-0.6b","input":"...","voice":"ryan","response_format":"wav"}'` → wav bytes.
+- STT: `curl -X POST --data-binary @x.wav 172.17.0.1:8321/transcribe` → {"text":...} (sidecar binds 172.17.0.1:8321, NOT localhost).
+- Bridge events: `docker logs -t hermes-lan-chat | grep audio-bridge` (timestamps UTC; STT journal = EDT).
+If bridge shows `speak-stream` but NEVER `transcribe-stream` → mic never opened = browser-side.
+**Both voice-dictation and 📞 call hard-gate on `window.isSecureContext`** (index.html startVoice/startCall):
+on plain `http://…:8898` the tap shows only a transient toast and aborts — looks like "button does nothing".
+Fix = reopen at `https://<host>:8899` (walk phone through `/mic-setup` cert trust). Bridge-log source IPs:
+172.17.0.1 = LAN client, 127.0.0.1 = tab on the rig itself.
+
+## Android clients (assessed 2026-10-22)
+Preferred: **Codename-11/hermes-relay** (MIT, on Play Store) > Hy4ri/hermes-mobile.
+Known relay voice errors are OUR serve-ts boot-cache bug (see 'Voice': voice-component
+versions cached in memory at serve-ts start -> transcribe 400 'metadata_errors' for
+components that landed after boot; TTS leg itself is green).
+
+## Verify (externalized from memory 2026-10-24)
+- Voice E2E check: `test/voice_roundtrip.sh` (STT+TTS+call-path roundtrip).
+- Voice swap (`tts.voice=...`) is HOT-DISCOVERY — no service restart needed.
+- Call mode auto-pins the session to reasoning='low' on answer; the hang-up leg MUST restore it.
