@@ -335,6 +335,7 @@ async function handleApi(req, res, u) {
       https_ready: !!(HTTPS_CERT && fs.existsSync(HTTPS_CERT)),
       secure_port: HTTPS_PORT,
       stt: STT_URL ? 'sidecar' : 'gateway',
+      voice_brain: await brainHealth(),
     });
   }
   if (u.pathname === '/api/login') {
@@ -638,6 +639,30 @@ setInterval(() => {
  */
 const BRAIN_WS = process.env.BRAIN_WS || 'ws://172.17.0.1:8322';
 const brainWss = new WebSocketServer({ noServer: true });
+
+/* Cached liveness ping so /api/health (and the watchdog) can report the brain
+ * without hammering it; 800 ms budget, 3 s cache. Null = brain down, and the
+ * browser call layer degrades to its classic endpoint loop. */
+const BRAIN_HEALTH_URL = process.env.BRAIN_HEALTH || 'http://172.17.0.1:8322/health';
+let brainCache = { at: 0, val: null };
+function brainHealth() {
+  if (Date.now() - brainCache.at < 3000) return Promise.resolve(brainCache.val);
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const req = http.get(BRAIN_HEALTH_URL, { timeout: 800 }, (r) => {
+      let b = '';
+      r.on('data', (c) => { b += c; if (b.length > 65536) req.destroy(); });
+      r.on('end', () => {
+        let v = null;
+        if (r.statusCode === 200) { try { const j = JSON.parse(b); v = { up: !!j.ok, engines: j.engines || {}, ms: Date.now() - t0 }; } catch (_) {} }
+        brainCache = { at: Date.now(), val: v };
+        resolve(v);
+      });
+    });
+    req.on('error', () => { brainCache = { at: Date.now(), val: null }; resolve(null); });
+    req.on('timeout', () => { req.destroy(); brainCache = { at: Date.now(), val: null }; resolve(null); });
+  });
+}
 
 function attachBrainUpgrade(req, socket, head) {
   brainWss.handleUpgrade(req, socket, head, (browser) => {

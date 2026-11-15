@@ -319,6 +319,9 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div id="voicePop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:200px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
       <div style="font-size:12px;opacity:.7;margin-bottom:6px">Voice (text→speech)</div>
       <select id="voiceSel" style="width:100%;background:var(--bg,#111);color:inherit;border:1px solid var(--border,#333);border-radius:6px;padding:4px"></select>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px;cursor:pointer">
+        <input type="checkbox" id="brainTog" style="accent-color:var(--accent,#7aa2ff)"> Fast turn-taking brain (calls)
+      </label>
       <div style="display:flex;gap:8px;margin-top:8px">
         <button class="iconbtn" id="voiceTest" style="flex:1">▶ test</button>
         <button class="iconbtn" id="voiceClose" style="flex:1">close</button>
@@ -373,6 +376,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div class="callctrls">
       <button id="callMute" title="Mute microphone">🎙️</button>
       <button id="callThink" title="Fast mode: thinking off for lowest latency (tap for deeper reasoning)">⚡</button>
+      <button id="callPtt" title="Push to talk — hold (or Space), release to send">⏺</button>
       <button id="callEnd" title="End the call">End</button>
       <button id="callSpk" title="Speak replies on/off">🔊</button>
     </div>
@@ -1268,10 +1272,12 @@ async function startCall() {
            frames: null, active: false, hot: 0, voicedMs: 0, silentMs: 0, bargeMs: 0, speakAt: 0,
            carry: null, raw: null, rate: 48000, sttSidecar: false,
            pinned: false, think: 'none', prevEffort: null,
-           persona: false, prevPersona: null, tEnd: 0, tStt: 0, tSent: 0, tTok: 0, tAud: 0 };
+           persona: false, prevPersona: null, tEnd: 0, tStt: 0, tSent: 0, tTok: 0, tAud: 0,
+           brain: null, brainReady: false, brainDown: false, spec: null, endpointMs: 0, endpointWhy: '', ptt: false };
   callUi(true); callState('warm'); callThinkLabel();
   callReasoningSet(CALL.think);   /* fire-and-forget: pin session reasoning ('none' = instant) for the call */
   callPersonaSet();               /* fire-and-forget: spoken-style persona for the whole call */
+  callBrainOpen();                /* server-side turn taking (VAD+streaming ASR+smart endpoint); classic loop stays as fallback */
   $('callMute').classList.remove('off'); $('callMute').textContent = '🎙️';
   $('callSpk').classList.remove('off'); $('callSpk').textContent = '🔊';
   $('callHint').textContent = 'Barge-in built in — talk while Hermes speaks and it stops.';
@@ -1319,6 +1325,7 @@ function endCall(reason) {
   if (!CALL) return;
   const c = CALL; CALL = null;
   document.removeEventListener('visibilitychange', callVis);
+  try { if (c.brain) { c.brain.onclose = null; c.brain.close(); } } catch (e) {}
   try { if (c.sp) { spSend(c.sp, { stop: true }); spClose(c.sp); } } catch (e) {}
   try { if (c.node) { c.node.port.onmessage = null; c.node.disconnect(); } } catch (e) {}
   try { if (c.mute) c.mute.disconnect(); } catch (e) {}
@@ -1331,6 +1338,161 @@ function endCall(reason) {
   callPersonaRestore(c);
   callUi(false);
   if (reason) toast('Call ended — ' + reason);
+}
+
+/* -------- brain turn-taking -------- hermes-voice.service (host CPU) runs
+ * Silero VAD + streaming zipformer partials + Smart-Turn semantic endpointing
+ * and re-transcribes every utterance with whisper. The classic browser VAD
+ * loop stays a full fallback: whenever the brain socket is not OPEN, callFrame
+ * runs the old state machine, zero behaviour change. Speculation protocol:
+ *   turn  (streaming text)  → sent to the agent immediately (~0.55 s after
+ *                              end of speech — the semantic gate, not a timer)
+ *   final (whisper text)    → if the two disagree, interrupt + resubmit with
+ *                              the accurate text (whisper small.en is the same
+ *                              engine the classic path always used)
+ * The brain binds 172.17.0.1 only; audio leaves this browser to the LAN proxy
+ * and nowhere else (PROTECTED B posture unchanged). */
+function brainOk() { return !!(CALL && CALL.brain && CALL.brainReady && CALL.brain.readyState === 1); }
+/* Last-resort hang guard: if we sit in TRANSCRIBE waiting for a brain final
+ * that never arrives (dropped frame, brain hiccup), recover like classic does. */
+function callHoldGuard() {
+  if (!CALL) return;
+  const g = CALL.holdGen = (CALL.holdGen || 0) + 1;
+  setTimeout(() => { if (CALL && CALL.st === 'transcribe' && CALL.holdGen === g) callRelisten(); }, 9000);
+}
+function brainMsg(obj) { if (brainOk()) { try { CALL.brain.send(JSON.stringify(obj)); } catch (e) {} } }
+function callBrainOpen() {
+  if (!CALL) return;
+  let want = true; try { want = localStorage.getItem('hc_brain') !== '0'; } catch (e) {}
+  if (!want) { CALL.brainDown = true; return; }
+  let ws;
+  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/voice'); }
+  catch (e) { CALL.brainDown = true; return; }
+  CALL.brain = ws;
+  ws.onmessage = (ev) => { if (CALL && CALL.brain === ws) brainEvent(ws, ev); };
+  ws.onclose = () => {
+    if (!CALL || CALL.brain !== ws) return;
+    CALL.brain = null; CALL.brainReady = false;
+    if (!CALL.brainDown && CALL.st !== 'err') { CALL.brainDown = true; callLine('sys', '🧠 turn brain lost — classic endpointing'); }
+  };
+  ws.onerror = () => {};
+}
+function brainEvent(ws, ev) {
+  let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+  if (m.type === 'ready') {
+    CALL.brainReady = true;
+    brainMsg({ type: 'start', sr: 16000 });
+    $('callHint').textContent = 'Fast turn-taking on — pause naturally, I will jump in.';
+    return;
+  }
+  if (m.type === 'partial') { if (CALL.st === 'listen' && !CALL.ptt) $('callStatus').textContent = '🗣 ' + (m.text || '').slice(-40); return; }
+  if (m.type === 'speech_start') {
+    if (CALL.st === 'speak' && CALL.sp && CALL.sp.started) brainBarge();
+    else if (CALL.st === 'listen') $('callStatus').textContent = 'Go ahead…';
+    return;
+  }
+  if (m.type === 'turn') {
+    if (CALL.st === 'listen' || CALL.st === 'speak' || CALL.st === 'think' || CALL.st === 'transcribe') {
+      CALL.endpointMs = m.endpoint_ms || 0; CALL.endpointWhy = m.reason || '';
+      CALL.tEnd = performance.now();
+      CALL.holdGen = (CALL.holdGen || 0) + 1;
+      brainTurn(m.text);
+    }
+    return;
+  }
+  if (m.type === 'turn_hold') {           // endpoint without streaming text: whisper final will carry it
+    if (CALL.st === 'listen') {
+      CALL.endpointMs = m.endpoint_ms || 0; CALL.endpointWhy = m.reason || 'hold'; CALL.tEnd = performance.now();
+      callState('transcribe'); callHoldGuard();
+    }
+    return;
+  }
+  if (m.type === 'final') { CALL.holdGen = (CALL.holdGen || 0) + 1; brainFinal(m.text, m.ms); return; }
+  if (m.type === 'silence_drop') {
+    CALL.holdGen = (CALL.holdGen || 0) + 1;
+    CALL.spec = null;
+    if (CALL.st === 'transcribe') callRelisten();
+    return;
+  }
+  if (m.type === 'error') callLine('sys', '⚠️ brain: ' + (m.message || '?'));
+}
+function wordSet(s) { const m = String(s).toLowerCase().match(/[a-z0-9']+/g); return new Set(m || []); }
+function overlap(a, b) { if (!a.size || !b.size) return 0; let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.max(1, Math.min(a.size, b.size)); }
+async function brainTurn(text) {
+  if (!CALL) return;
+  const txt = String(text || '').trim(); if (!txt) return;
+  const words = wordSet(txt);
+  if (words.size < 3 && CALL.st === 'listen' && !CALL.ptt) {
+    // Streaming text too thin to trust: 'LUCK PLEA' for 'living room lights'
+    // happens at fast endpoints. Do NOT submit junk that the whisper final will
+    // contradict (that interrupts an answer already being spoken) — hold for
+    // the final instead; it lands ~0.6 s later, still far under classic timing.
+    CALL.endpointMs = CALL.endpointMs || 0;
+    callState('transcribe');
+    callHoldGuard();
+    return;
+  }
+  if (CALL.st === 'think' || CALL.st === 'speak') {     // new speech interrupts whatever is in flight
+    brainBarge(true);
+    const sid = S.active && S.active.sid;
+    if (sid) { try { await rpc('session.interrupt', { session_id: sid }); } catch (e) {} }
+    if (!CALL) return;
+  }
+  // A second turn before the first final lands makes the first final uncorrectable;
+  // lock it so a late final for the previous turn cannot cancel this one.
+  CALL.spec = { words, locked: !!CALL.spec };
+  callLine('you', txt); CALL.tStt = performance.now();
+  await callSend(txt);
+}
+async function brainFinal(text, ms) {
+  if (!CALL) return;
+  const txt = String(text || '').trim();
+  const spec = CALL.spec; CALL.spec = null;
+  if (!spec) {
+    if (CALL.st !== 'transcribe') return;               // final for a turn already resolved
+    if (!txt) { callLine('sys', '…did not catch that'); return callRelisten(); }
+    callLine('you', txt); CALL.tStt = performance.now();
+    await callSend(txt);
+    return;
+  }
+  if (!txt || spec.locked) return;                      // keep the speculative submit
+  if (overlap(spec.words, wordSet(txt)) >= 0.6) return; // same utterance — do not disturb the agent
+  callLine('sys', '✏️ corrected');
+  const sid = S.active && S.active.sid;
+  if (sid) { try { await rpc('session.interrupt', { session_id: sid }); } catch (e) {} }
+  brainBarge(true);
+  if (!CALL) return;
+  CALL.spec = { words: wordSet(txt), locked: true };    // do not correct a correction
+  callLine('you', txt);
+  CALL.tStt = performance.now();
+  await callSend(txt);
+}
+function brainBarge(quiet) {
+  if (!CALL) return;
+  if (CALL.sp) {
+    try {
+      spSend(CALL.sp, { stop: true });                  // server aborts synthesis on this frame
+      for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} }
+    } catch (e) {}
+    spClose(CALL.sp);
+    if (!quiet) callLine('sys', '⏹ speaking stopped');
+  }
+  brainMsg({ type: 'speaking', on: false });
+  CALL.bargeMs = 0; CALL.st = 'listen'; $('callStatus').textContent = 'Go ahead…';
+}
+/* Push-to-talk (brain mode): hold ⏺ (or Space) forces the mic open, release
+ * commits the utterance — the VAD-can-never-fail escape for noisy spaces. */
+function pttStart() {
+  if (!CALL || !brainOk() || CALL.muted || CALL.ptt) return;
+  CALL.ptt = true; brainMsg({ type: 'ptt', on: true });
+  if (CALL.st === 'speak') brainBarge();
+  if (CALL.st === 'listen' || CALL.st === 'speak') { CALL.st = 'listen'; $('callStatus').textContent = '⏺ hold to talk — release to send'; }
+  const b = $('callPtt'); if (b) b.classList.add('hot');
+}
+function pttEnd() {
+  if (!CALL || !CALL.ptt) return;
+  CALL.ptt = false; brainMsg({ type: 'ptt', on: false });   // brain force-turns (final carries the text)
+  const b = $('callPtt'); if (b) b.classList.remove('hot');
 }
 
 /* -------- mic: resample to 16k, 16 ms frames, VAD / barge detection -------- */
@@ -1369,6 +1531,17 @@ function callFrame(fr) {
   if (performance.now() < CALL.ignoreUntil) { CALL.pre = []; CALL.frames = null; CALL.active = false; }
   if (CALL.muted || performance.now() < CALL.ignoreUntil) return;
   const frameCopy = fr.slice();
+  if (brainOk()) {
+    // The brain does ALL endpointing (VAD, partials, smart gate, whisper final).
+    // Frames flow during every live state — while TTS plays the brain echo-gates
+    // them (higher onset threshold) so barge-in still captures the lead-in.
+    if (!CALL.muted) { try { CALL.brain.send(frameCopy.buffer); } catch (e) {} }
+    if (CALL.st === 'speak' && CALL.sp && CALL.sp.started && performance.now() > CALL.speakAt + 250 && !CALL.ptt) {
+      if (rms > CT.bargeT) { CALL.bargeMs += CT.frameMs; if (CALL.bargeMs >= CT.bargeMs) brainBarge(); }
+      else CALL.bargeMs = 0;                     // fast RMS backup for brain speech_start
+    }
+    return;
+  }
   if (CALL.st === 'listen') {
     if (!CALL.active) {
       CALL.pre.push(frameCopy); if (CALL.pre.length > CALL.preMax) CALL.pre.shift();
@@ -1512,6 +1685,7 @@ function spSchedule(sp, ab) {
   src.onended = () => sp.srcs.delete(src);
   if (!sp.started) {
     sp.started = true; CALL.speakAt = performance.now(); CALL.tAud = performance.now();
+    brainMsg({ type: 'speaking', on: true });    // brain raises its VAD bar while we play (echo guard)
     if (CALL.st === 'think' || CALL.st === 'warm' || CALL.st === 'muted') callState('speak');
   }
 }
@@ -1522,6 +1696,7 @@ function spDrain(sp) {
     if (!CALL || CALL.sp !== sp) return;
     if (CALL.ctx && CALL.ctx.currentTime < sp.next - 0.06) return spDrain(sp);
     spClose(sp);
+    brainMsg({ type: 'speaking', on: false });   // playback over: normal VAD thresholds again
     callMetric();
     if (CALL && (CALL.st === 'speak' || CALL.st === 'think')) callRelisten();
   }, rem + 140);
@@ -1535,8 +1710,10 @@ function callMetric() {
     stt_ms: CALL.tStt ? Math.round(CALL.tStt - CALL.tEnd) : null,
     tok_ms: CALL.tTok && CALL.tSent ? Math.round(CALL.tTok - CALL.tSent) : null,
     aud_ms: CALL.tAud ? Math.round(CALL.tAud - CALL.tEnd) : null,
-    total_ms: Math.round(performance.now() - CALL.tEnd) };
-  CALL.tEnd = CALL.tStt = CALL.tTok = CALL.tSent = CALL.tAud = 0;
+    total_ms: Math.round(performance.now() - CALL.tEnd),
+    endpoint_ms: CALL.endpointMs || null, endpoint: CALL.endpointWhy || 'classic',
+    brain: brainOk() ? 1 : 0 };
+  CALL.tEnd = CALL.tStt = CALL.tTok = CALL.tSent = CALL.tAud = 0; CALL.endpointMs = 0; CALL.endpointWhy = '';
   fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) }).catch(() => {});
 }
 function callFeed(t) {   // message.delta hook
@@ -1598,8 +1775,28 @@ $('callSpk').onclick = () => {
   $('callSpk').textContent = CALL.tts ? '🔊' : '🔈';
   if (!CALL.tts && CALL.st === 'speak' && CALL.sp) { spSend(CALL.sp, { stop: true }); for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} } spClose(CALL.sp); callRelisten(); }
 };
+/* Push-to-talk: hold the ⏺ button (or Space) while a call is live. Needs the
+ * turn brain; with the classic loop it is unavailable (toast says so). */
+(() => {
+  const b = $('callPtt');
+  const on = () => { if (CALL && !brainOk()) toast('Push-to-talk needs the turn brain (voice settings 🎛️)'); pttStart(); b.style.borderColor = '#ff6b6b'; };
+  const off = () => { pttEnd(); b.style.borderColor = ''; };
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture && b.setPointerCapture(e.pointerId); on(); });
+  b.addEventListener('pointerup', off);
+  b.addEventListener('pointercancel', off);
+  b.addEventListener('lostpointercapture', off);
+  document.addEventListener('keydown', (e) => {
+    if (!CALL || e.code !== 'Space' || e.repeat) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault(); on();
+  });
+  document.addEventListener('keyup', (e) => { if (CALL && e.code === 'Space') { e.preventDefault(); off(); } });
+})();
 $('callLayer').addEventListener('pointerdown', (e) => {
-  if (CALL && CALL.st === 'speak' && (e.target === $('callLayer') || e.target.id === 'callRing' || e.target.id === 'callDot')) doBarge();
+  if (!CALL || CALL.st !== 'speak') return;
+  if (!(e.target === $('callLayer') || e.target.id === 'callRing' || e.target.id === 'callDot')) return;
+  brainOk() ? brainBarge() : doBarge();
 });
 
 $('btnMic').onclick = () => startVoice();
@@ -1641,6 +1838,15 @@ const VOICES = ['serena', 'vivian', 'uncle_fu', 'ryan', 'aiden', 'ono_anna', 'so
   btn.onclick = () => { pop.hidden = !pop.hidden; };
   $('voiceClose').onclick = () => { pop.hidden = true; };
   $('voiceTest').onclick = () => speakText('Okay, this is how I sound now.', null);
+  const tog = $('brainTog');
+  if (tog) {
+    try { tog.checked = localStorage.getItem('hc_brain') !== '0'; } catch (e) { tog.checked = true; }
+    tog.onchange = () => {
+      try { localStorage.setItem('hc_brain', tog.checked ? '1' : '0'); } catch (e) {}
+      toast(tog.checked ? 'Turn brain on — applies to the next call'
+                        : 'Turn brain off — classic endpointing on the next call');
+    };
+  }
   sel.onchange = async () => {
     try {
       const r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },

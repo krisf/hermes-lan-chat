@@ -233,8 +233,7 @@ class VoiceSession:
         pcm = b"".join(a.tobytes() for a in self.utter)
         self.start_next_utterance()
         if len(pcm) < int(MIN_UTTER_MS * 32):
-            if text:
-                await self.send(type="silence_drop")
+            await self.send(type="silence_drop")   # clears any client hold state too
             return
         try:
             text_f, ms_f = await asyncio.to_thread(whisper_final, pcm)
