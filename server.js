@@ -58,17 +58,188 @@ function cookieVal(req, name) {
 }
 const sha = (s) => crypto.createHash('sha256').update(s).digest();
 function credsMatch(a, b, ua, ub) {
-  return crypto.timingSafeEqual(sha(a), sha(ua)) && crypto.timingSafeEqual(sha(b), sha(ub));
+  return crypto.timingSafeEqual(sha(String(a ?? '')), sha(ua)) && crypto.timingSafeEqual(sha(String(b ?? '')), sha(ub));
+}
+/* ---- brute-force defense (11-14) ----------------------------------------
+ * Per-IP failure budget: 5 bad credential attempts in 15 min -> lockout,
+ * 15m doubling per strike up to 6h. A global breaker (40 failures across all
+ * IPs within 5 min -> +60s freeze on NEW authentications) absorbs distributed
+ * guessing. Issued gate COOKIES are never affected: the limiter only gates
+ * credential ATTEMPTS (login form + HTTP Basic + WS auth). Direct-attach app
+ * (no reverse proxy), so the socket IP is the true client. */
+const L_WIN = 15 * 60e3, L_MAX = 5, L_LOCK0 = 15 * 60e3, L_LOCKMAX = 6 * 3600e3;
+const G_WIN = 5 * 60e3, G_MAX = 40, G_PENALTY = 60e3;
+const lb = new Map();                       // ip -> { fails, win, lockUntil, strikes }
+let gFail = { n: 0, win: 0 };
+const clientIp = (req) => req.socket.remoteAddress || '?';
+function bucket(ip) {
+  const now = Date.now();
+  let b = lb.get(ip);
+  if (!b) { b = { fails: 0, win: now, lockUntil: 0, strikes: 0 }; lb.set(ip, b); }
+  else if (b.lockUntil < now && now - b.win > L_WIN) { b.fails = 0; b.win = now; }
+  return b;
+}
+// seconds of lock remaining for this request (0 = free to attempt)
+function lockFor(req) {
+  if (!GATE_USER || !GATE_PASS) return 0;
+  const now = Date.now();
+  const b = lb.get(clientIp(req));
+  let until = b && b.lockUntil > now ? b.lockUntil : 0;
+  if (gFail.n >= G_MAX && gFail.win + G_WIN > now) until = Math.max(until, gFail.win + G_WIN + G_PENALTY);
+  return Math.max(0, Math.ceil((until - now) / 1000));
+}
+function noteFail(req, how) {
+  const ip = clientIp(req), now = Date.now(), b = bucket(ip);
+  b.fails++;
+  if (gFail.win + G_WIN < now) gFail = { n: 0, win: now };
+  gFail.n++;
+  if (gFail.n === G_MAX) console.warn(`[gate] global login breaker tripped: ${G_MAX} failures in 5m (all new auths frozen ${G_PENALTY / 1000}s)`);
+  if (b.fails === L_MAX) {
+    const ms = Math.min(L_LOCK0 * 2 ** b.strikes, L_LOCKMAX); b.strikes++;
+    b.lockUntil = now + ms;
+    console.warn(`[gate] LOCKED ${ip} for ${Math.round(ms / 60e3)}m after ${L_MAX} ${how} failures`);
+  } else if (b.fails > L_MAX) {
+    b.lockUntil = Math.max(b.lockUntil, now + L_LOCK0);   // keep poking extends it
+  }
+  console.warn(`[gate] bad ${how} from ${ip} (${b.fails}/${L_MAX})`);
+}
+function noteOk(req) { lb.delete(clientIp(req)); }
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of lb) if (v.lockUntil < now && now - v.win > L_WIN) lb.delete(k);
+  if (lb.size > 10000) lb.clear();
+}, 600e3).unref?.();
+/* ---- geo-fence: Canadian IPs only (user order 11-14) --------------------
+ * Public IPs must fall inside the CA-blob zone (ipdeny.com; baked into the
+ * image, refreshed weekly). PRIVATE/MESH space is ALWAYS allowed — RFC1918,
+ * loopback, CGNAT 100.64/10 (that is the tailnet), link-local, IPv6 ULA /
+ * link-local: LAN + tailnet are this app's own transports and carry no geo
+ * signal. GEO_ALLOW_ONLY='' turns the fence off; GEO_TEST_IP overrides the
+ * considered IP (testing only). Zones missing/unparseable => public IPs are
+ * DENIED (fail closed); a valid cookie does not exempt a foreign IP. */
+const GEO_ON = ((process.env.GEO_ALLOW_ONLY || 'CA').trim() === 'CA');
+const GEO_DIR = process.env.GEO_DIR || path.join(__dirname, 'data');
+const GEO_URLS = [
+  ['ca4.zone', 'https://www.ipdeny.com/ipblocks/data/countries/ca.zone'],
+  ['ca6.zone', 'https://www.ipdeny.com/ipv6/ipaddresses/blocks/ca.zone'],
+];
+let GEO4 = [], GEO6 = [];
+function parseV4(s) {
+  const p = String(s).trim().split('.');
+  if (p.length !== 4) return null;
+  let n = 0;
+  for (const x of p) { const v = Number(x); if (!Number.isInteger(v) || v < 0 || v > 255) return null; n = n * 256 + v; }
+  return n;
+}
+function parseV6(s) {
+  s = String(s).trim(); const z = s.indexOf('%'); if (z >= 0) s = s.slice(0, z);
+  const parts = s.split('::'); if (parts.length > 2) return null;
+  const head = parts[0] ? parts[0].split(':') : [];
+  const tail = parts[1] ? parts[1].split(':') : [];
+  if (parts.length === 1 && head.length !== 8) return null;
+  if (parts.length === 2 && head.length + tail.length > 7) return null;
+  const g = [...head];
+  if (parts.length === 2) for (let k = 8 - head.length - tail.length; k > 0; k--) g.push('0');
+  g.push(...tail);
+  if (g.length !== 8) return null;
+  let n = 0n;
+  for (const w of g) { if (!/^[0-9a-fA-F]{1,4}$/.test(w)) return null; n = (n << 16n) | BigInt(parseInt(w, 16)); }
+  return n;
+}
+function mergeSorted(rs) {
+  rs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
+  const out = [];
+  const ONE = rs.length && typeof rs[0][0] === 'bigint' ? 1n : 1;   // v6 lists are BigInt; +1 would mix types
+  for (const r of rs) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + ONE) { if (r[1] > last[1]) last[1] = r[1]; } else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+function geoIn(list, x) { // sorted non-overlapping [lo,hi]
+  let lo = 0, hi = list.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1, r = list[m];
+    if (x < r[0]) hi = m - 1; else if (x > r[1]) lo = m + 1; else return true;
+  }
+  return false;
+}
+function loadGeo() {
+  const t4 = [], t6 = [];
+  try {
+    for (const line of fs.readFileSync(path.join(GEO_DIR, 'ca4.zone'), 'utf8').split('\n')) {
+      const s = line.trim(); if (!s || s[0] === '#') continue;
+      const [a, p] = s.split('/'); const base = parseV4(a); if (base === null) continue;
+      const plen = p === undefined ? 32 : Number(p); if (!Number.isInteger(plen) || plen < 0 || plen > 32) continue;
+      const size = 2 ** (32 - plen);
+      t4.push([Math.floor(base / size) * size, Math.floor(base / size) * size + size - 1]);
+    }
+  } catch (e) { console.error('[geo] ca4.zone unreadable — public IPs DENIED:', e.message); }
+  try {
+    for (const line of fs.readFileSync(path.join(GEO_DIR, 'ca6.zone'), 'utf8').split('\n')) {
+      const s = line.trim(); if (!s || s[0] === '#') continue;
+      const [a, p] = s.split('/'); const base = parseV6(a); if (base === null) continue;
+      const plen = p === undefined ? 128 : Number(p); if (!Number.isInteger(plen) || plen < 0 || plen > 128) continue;
+      const shift = BigInt(128 - plen); const lo = (base >> shift) << shift;
+      t6.push([lo, lo + (1n << shift) - 1n]);
+    }
+  } catch (e) { console.error('[geo] ca6.zone unreadable — public IPv6 DENIED:', e.message); }
+  GEO4 = mergeSorted(t4); GEO6 = mergeSorted(t6);
+  console.log(`[geo] CA zones loaded: ${GEO4.length} v4 / ${GEO6.length} v6 ranges`);
+}
+loadGeo();
+async function geoRefresh() {
+  for (const [f, url] of GEO_URLS) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) continue;
+      const txt = await r.text();
+      if (!/(^|\n)[0-9a-fA-F:.]+\/[0-9]+/.test(txt.slice(0, 2000))) continue;  // sanity: looks like CIDRs
+      const tmp = path.join(GEO_DIR, f + '.tmp');
+      fs.writeFileSync(tmp, txt); fs.renameSync(tmp, path.join(GEO_DIR, f));
+    } catch { /* keep baked/stale copy */ }
+  }
+  loadGeo();
+}
+setTimeout(geoRefresh, 60e3).unref?.();
+setInterval(geoRefresh, 7 * 86400e3).unref?.();
+const PRIV4 = [[10 * 2 ** 24, 11 * 2 ** 24 - 1], [172 * 2 ** 24 + 16 * 2 ** 16, 172 * 2 ** 24 + 31 * 2 ** 16 + 65535],
+  [192 * 2 ** 24 + 168 * 2 ** 16, 192 * 2 ** 24 + 168 * 65535 + 65535], [127 * 2 ** 24, 127 * 2 ** 24 + 16777215],
+  [100 * 2 ** 24 + 64 * 2 ** 16, 100 * 2 ** 24 + 127 * 2 ** 16 + 65535], [169 * 2 ** 24 + 254 * 2 ** 16, 169 * 2 ** 24 + 255 * 2 ** 16 - 1]];
+const PRIV6 = [[0x7f000000n << 96n, (0x7f000001n << 96n) - 1n], [0xff00n << 112n, (0x10000n << 112n) - 1n], [0xfe80n << 112n, (0xfeffc000n << 96n) - 1n]];
+const inList = (l, x) => { for (const [a, b] of l) if (x >= a && x <= b) return true; return false; };
+function geoIp(req) { return process.env.GEO_TEST_IP || clientIp(req); }
+function geoAllow(ipRaw) {
+  if (!GEO_ON) return true;
+  let s = String(ipRaw || '');
+  if (s.startsWith('::ffff:') && s.includes('.')) s = s.slice(7);
+  if (!s.includes(':')) {
+    const n = parseV4(s);
+    if (n === null) return false;
+    return inList(PRIV4, n) || geoIn(GEO4, n);
+  }
+  const n = parseV6(s);
+  if (n === null) return false;
+  return (n === 0n || inList(PRIV6, n)) || geoIn(GEO6, n);
+}
+function geoDeny(req, res) {
+  console.warn(`[geo] blocked ${geoIp(req)}`);
+  res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end('403 — this service is available from Canadian IP addresses only');
+}
+function gateCookieOk(req) {  const tok = cookieVal(req, GATE_COOKIE);
+  return !!tok && tok.length === 64 && crypto.timingSafeEqual(sha(tok), sha(gateToken()));
 }
 function gateOk(req) {
   if (!GATE_USER || !GATE_PASS) return true;
-  const tok = cookieVal(req, GATE_COOKIE);
-  if (tok && tok.length === 64 && crypto.timingSafeEqual(sha(tok), sha(gateToken()))) return true;
+  if (gateCookieOk(req)) return true;
   const m = /^Basic\s+(.+)$/i.exec(req.headers['authorization'] || '');
   if (!m) return false;
   let raw; try { raw = Buffer.from(m[1], 'base64').toString('utf8'); } catch { return false; }
   const i = raw.indexOf(':'); if (i < 0) return false;
-  return credsMatch(raw.slice(0, i), raw.slice(i + 1), GATE_USER, GATE_PASS);
+  const ok = credsMatch(raw.slice(0, i), raw.slice(i + 1), GATE_USER, GATE_PASS);
+  if (!ok) noteFail(req, 'basic-auth');
+  return ok;
 }
 // Managed browsers (corporate Edge/Chrome policies) can suppress the native
 // basic-auth dialog and just render the 401 body — so unauthenticated HTML
@@ -89,18 +260,28 @@ font-weight:600;cursor:pointer}button:active{transform:translateY(1px)}
 .err{color:#ff6b6b;font-size:13px;margin:12px 0 0}</style></head><body>
 <form class="card" method="POST" action="/gate/login">
 <h1>Hermes Chat</h1><p class="sub">Sign in to continue</p>
-${err ? '<p class="err">Invalid credentials</p>' : ''}
+${err ? `<p class="err">${err}</p>` : ''}
 <label>Username</label><input name="user" autocomplete="username" autofocus required>
 <label>Password</label><input name="pass" type="password" autocomplete="current-password" required>
 <button>Sign in</button></form></body></html>`;
+function lockHtml(sec) { return GATE_HTML(`Too many failed sign-ins — locked for ${Math.max(1, Math.ceil(sec / 60))} more minute(s).`); }
 function handleGateLogin(req, res) {
   let body = '';
   req.on('data', (c) => { body += c; if (body.length > 16384) { res.writeHead(413); res.end(); req.destroy(); } });
   req.on('end', () => {
+    const rl = lockFor(req);
+    if (rl) { res.writeHead(429, { 'Retry-After': String(rl), 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(lockHtml(rl)); }
     let form; try { form = new URLSearchParams(body); } catch { form = new URLSearchParams(); }
     const ok = form.get('user') != null && form.get('pass') != null
       && credsMatch(form.get('user'), form.get('pass'), GATE_USER, GATE_PASS);
-    if (!ok) { res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(GATE_HTML(true)); }
+    if (!ok) {
+      noteFail(req, 'login');
+      const rl2 = lockFor(req);
+      if (rl2) { res.writeHead(429, { 'Retry-After': String(rl2), 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(lockHtml(rl2)); }
+      res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(GATE_HTML('Invalid credentials'));
+    }
+    noteOk(req);
+    console.log(`[gate] login OK from ${clientIp(req)}`);
     res.writeHead(302, {
       Location: '/',
       'Set-Cookie': `${GATE_COOKIE}=${gateToken()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`,
@@ -740,6 +921,15 @@ const BUILD = (() => { try { return crypto.createHash('sha256').update(fs.readFi
 
 async function appHandler(req, res) {
   const u = new URL(req.url, 'http://x');
+  if (!geoAllow(geoIp(req))) return geoDeny(req, res);
+  if (!gateCookieOk(req)) {
+    const rl = lockFor(req);
+    if (rl && u.pathname === '/gate/login' && req.method === 'POST') { /* handled inside */ }
+    if (rl && !(u.pathname === '/gate/login' && req.method === 'POST')) {
+      res.writeHead(429, { 'Retry-After': String(rl), 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      return res.end(`too many failed sign-ins; retry after ${rl}s`);
+    }
+  }
   if (!gateOk(req)) {
     if (u.pathname === '/gate/login' && req.method === 'POST') return handleGateLogin(req, res);
     const wantsHtml = !u.pathname.startsWith('/api/') && (req.headers.accept || '').includes('text/html');
@@ -796,7 +986,15 @@ async function appHandler(req, res) {
 function attachUpgrade(srv) {
   srv.on('upgrade', (req, socket, head) => {
     const u = new URL(req.url, 'http://x');
+    if (!geoAllow(geoIp(req))) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy(); return;
+    }
     if (u.pathname !== '/ws' && u.pathname !== '/api/voice' && !AUDIO_WS_PATHS.has(u.pathname)) { socket.destroy(); return; }
+    if (!gateCookieOk(req) && lockFor(req)) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: ' + lockFor(req) + '\r\nConnection: close\r\n\r\n');
+      socket.destroy(); return;
+    }
     if (!gateOk(req)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Hermes Chat"\r\nConnection: close\r\n\r\n');
       socket.destroy(); return;

@@ -4,6 +4,11 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server.js ./
 COPY public ./public
+# Canadian IP blocks (ipdeny.com; refreshed weekly at runtime too). Baked so
+# the geo-fence works even on a cold start with no network.
+ADD https://www.ipdeny.com/ipblocks/data/countries/ca.zone /app/data/ca4.zone
+ADD https://www.ipdeny.com/ipv6/ipaddresses/blocks/ca.zone /app/data/ca6.zone
+RUN chown -R node:node /app/data
 ENV HOST=0.0.0.0 PORT=8898
 EXPOSE 8898
 USER node

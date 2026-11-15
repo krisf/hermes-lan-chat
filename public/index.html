@@ -276,6 +276,12 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   .topbar .meta{display:none}
   .msg{padding:0 12px;margin-bottom:14px}
   .composer{padding:8px 10px calc(12px + env(safe-area-inset-bottom))}
+  @media (display-mode: standalone) {
+    /* installed app: keep topbar and call UI clear of notches/gesture bars */
+    body{padding-top:env(safe-area-inset-top)}
+    #callLayer{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+    #voicePop{top:calc(52px + env(safe-area-inset-top))}
+  }
   textarea{font-size:16px}               /* >=16px stops iOS focus-zoom */
   .iconbtn{min-height:38px}
   .srow{min-height:48px}                 /* comfortable tap targets */
@@ -1317,6 +1323,9 @@ async function startCall() {
     CALL.node.connect(CALL.mute); CALL.mute.connect(CALL.ctx.destination);
     CALL.ctx.createMediaStreamSource(CALL.stream).connect(CALL.node);
     CALL.node.port.onmessage = (e) => callPcm(e.data);
+    /* native-Back contract: an active call owns one sentinel history entry, so
+     * the Android hardware Back ends the CALL instead of quitting the app. */
+    try { CALL.sentinel = true; history.pushState({ hc: 'call' }, ''); } catch (e) { CALL.sentinel = false; }
     document.addEventListener('visibilitychange', callVis);
     try { CALL.wl = await navigator.wakeLock.request('screen'); } catch (e) {}
     try {
@@ -1334,6 +1343,9 @@ async function startCall() {
 function endCall(reason) {
   if (!CALL) return;
   const c = CALL; CALL = null;
+  /* native-Back contract: the call pushed a sentinel history entry; the hang-up
+   * button must pop it too, or Android Back later eats a phantom entry. */
+  try { if (c.sentinel && reason !== 'back') history.back(); } catch (e) {}
   document.removeEventListener('visibilitychange', callVis);
   try { if (c.brain) { c.brain.onclose = null; c.brain.close(); } } catch (e) {}
   try { if (c.sp) { spSend(c.sp, { stop: true }); spClose(c.sp); } } catch (e) {}
@@ -1914,8 +1926,18 @@ const VOICES = ['serena', 'vivian', 'uncle_fu', 'ryan', 'aiden', 'ono_anna', 'so
     if (VOICES.includes(v)) sel.value = v;
   }).catch(() => {});
   btn.style.display = '';
-  btn.onclick = () => { pop.hidden = !pop.hidden; };
-  $('voiceClose').onclick = () => { pop.hidden = true; };
+  btn.onclick = () => {
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) { try { history.pushState({ hc: 'pop' }, ''); S.popSent = true; } catch (e) {} }
+    else if (S.popSent) { S.popSent = false; try { history.back(); } catch (e) {} }
+  };
+  $('voiceClose').onclick = () => { if (S.popSent) { S.popSent = false; try { history.back(); } catch (e) {} } pop.hidden = true; };
+  /* native-Back: popstate ends the topmost layer — call first, then the popover.
+   * endCall('back') must NOT history.back() itself (the entry is already popped). */
+  window.addEventListener('popstate', () => {
+    if (CALL) { endCall('back'); return; }
+    if (pop && !pop.hidden && S.popSent) { S.popSent = false; pop.hidden = true; }
+  });
   $('voiceTest').onclick = () => speakText('Okay, this is how I sound now.', null);
   const tog = $('brainTog');
   if (tog) {
@@ -2596,6 +2618,12 @@ refreshSend();
   } catch {}
   connectWS();
   loadSessions();
+  /* PWA shortcut "/?call=1": launcher long-press on the Hermes icon starts a
+   * call straight away. Clean the URL first so a later reload doesn't re-dial. */
+  if (new URLSearchParams(location.search).has('call')) {
+    try { history.replaceState({}, '', location.pathname); } catch (e) {}
+    setTimeout(() => { if (!CALL && window.startCall) startCall(); }, 900);
+  }
 })();
 setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refresh
 

@@ -208,6 +208,45 @@ History/rename/pin/delete use REST through the proxy:
 
 ## Notes
 
+### Geo-fence: Canadian IPs only (11-14, user order)
+Every request (HTTP + WS upgrade) is checked BEFORE the credential gate:
+- **Allowed unconditionally:** private/mesh space — RFC1918, loopback, link-local,
+  CGNAT `100.64.0.0/10` (that range IS the tailnet), IPv6 ULA/link-local. LAN and
+  tailnet clients carry no geo signal, so the fence never touches them.
+- **Everything else (public internet):** must fall inside Canada's allocation
+  (ipdeny.com zone, ~4.8k merged v4 + ~1.1k v6 ranges, baked into the image at
+  build, re-fetched weekly into `data/` and hot-reloaded). Non-CA → `403 — this
+  service is available from Canadian IP addresses only`, logged `[geo] blocked`.
+- A valid `hc_gate` cookie does NOT exempt a foreign IP; the check is first.
+- **Fail-closed:** if the zone files are unreadable, public IPs are denied
+  (private still passes). `GEO_ALLOW_ONLY=''` disables the fence.
+- Testing hook: `GEO_TEST_IP=<ip>` forces the considered IP — use a throwaway
+  container (`-p 127.0.0.1:18899:8898 -e GEO_TEST_IP=8.8.8.8` → expect 403 on
+  everything, even valid Basic; pick a CA line from `data/ca4.zone` → expect the
+  normal login flow). Never set `GEO_TEST_IP` on prod.
+- Caveat: GeoIP blocks are RIR-level; a VPN exits inside a CA-allocated block
+  will pass. This is a country fence, not a VPN fence.
+
+### Login brute-force defense (11-14)
+Attempts are tracked per TRUE client IP (`req.socket.remoteAddress`; verified
+Docker DNAT preserves LAN/tailnet source IPs, so buckets are per-client):
+- **5 bad credential attempts in 15 min → lockout**; lockout is 15 min and
+  doubles per repeat strike up to 6 h. While locked, that IP gets `429` +
+  `Retry-After` on EVERY unauthenticated surface (login form, pages, APIs,
+  HTTP Basic, WS upgrade) — even with the correct password until it expires.
+- **Global breaker:** 40 failures across all IPs in 5 min freezes all NEW
+  authentications for 60 s (distributed guessing).
+- A valid `hc_gate` cookie is NEVER affected — lockout only gates new
+  credential attempts, so a locked-out attacker can't evict signed-in users.
+- A successful login clears that IP's counter. Wrong Basic-auth attempts
+  count too (scanners with junk Authorization headers lock themselves fast).
+- Audit trail in `docker logs hermes-lan-chat`: `[gate] bad login|basic-auth
+  from <ip> (n/5)`, `[gate] LOCKED <ip> …`, `[gate] login OK from <ip>`.
+Testing recipe (keeps prod buckets clean): run a throwaway container
+`-e CHAT_USER=… -e CHAT_PASS=…` on `127.0.0.1:18898` and attack THAT — note
+loopback-dialed ports show source `172.17.0.1` (userland proxy), while
+`0.0.0.0`-published ports keep real source IPs.
+
 ### Archived chats (why sessions "disappear") + 🗄 toggle
 A chat can leave the list WITHOUT deletion: `archived=1` (soft-hide). Sources:
 the official desktop app's Archive action (deliberate; `auto_archived=0`), CLI
