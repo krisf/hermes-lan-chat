@@ -315,6 +315,15 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     </select></div>
     <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
     <button class="iconbtn" id="btnSpeak" title="Auto-speak replies">🔊</button>
+    <button class="iconbtn" id="btnVoice" title="Voice settings" style="display:none">🎛️</button>
+    <div id="voicePop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:200px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
+      <div style="font-size:12px;opacity:.7;margin-bottom:6px">Voice (text→speech)</div>
+      <select id="voiceSel" style="width:100%;background:var(--bg,#111);color:inherit;border:1px solid var(--border,#333);border-radius:6px;padding:4px"></select>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="iconbtn" id="voiceTest" style="flex:1">▶ test</button>
+        <button class="iconbtn" id="voiceClose" style="flex:1">close</button>
+      </div>
+    </div>
     <button class="iconbtn" id="btnRename" style="display:none" title="Rename">✎ rename</button>
     <button class="iconbtn" id="btnPin" style="display:none" title="Pin / unpin">📌</button>
     <button class="iconbtn danger" id="btnDel" style="display:none" title="Delete session">🗑</button>
@@ -541,7 +550,7 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
-    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); return;
+    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); return;
   }
   if (type === 'sessions.changed') { loadSessions(); return; }
   const sid = ev.session_id;
@@ -871,9 +880,12 @@ async function vPost(path, obj) {
 }
 function stopSpeak() {
   if (!speakCur) return;
-  try { speakCur.a.pause(); } catch (e) {}
-  if (speakCur.btn) { speakCur.btn.textContent = '🔊'; speakCur.btn.classList.remove('busy'); }
-  speakCur = null;
+  const s = speakCur; speakCur = null;
+  if (s.btn) { s.btn.textContent = '🔊'; s.btn.classList.remove('busy'); }
+  if (s.ws) { try { s.ws.send(JSON.stringify({ stop: true })); s.ws.onclose = null; s.ws.onmessage = null; s.ws.close(); } catch (e) {} }
+  if (s.a) { try { s.a.pause(); } catch (e) {} }
+  for (const n of (s.srcs || [])) { try { n.stop(); } catch (e) {} }
+  if (s.batchId) s.batchId++;                       // invalidate an in-flight batch speak
 }
 function speechPrep(md) {
   if (!md) return '';
@@ -889,6 +901,55 @@ function speechPrep(md) {
   if (t.length > 4200) t = t.slice(0, 4000) + ' …truncated.';
   return t;
 }
+/* Streaming read-aloud (chat mode): speak-stream WS — the SAME bridge call mode
+ * uses — so the FIRST sentence starts playing while TTS still synthesizes the
+ * rest (batch /api/audio/speak waited for the whole file: ~4s wasted per reply).
+ * If the WS path fails before any audio rolls, fall back to the batch POST. */
+let speakGen = 0;
+function speakCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!speakCtx.c || speakCtx.c.state === 'closed') speakCtx.c = new AC();
+  if (speakCtx.c.state === 'suspended') speakCtx.c.resume().catch(() => {});
+  return speakCtx.c;
+}
+function speakBatch(text, s) {                      /* fallback: whole reply, one file */
+  const bid = s.batchId = (s.batchId || 0) + 1;
+  vPost('/api/audio/speak', { text }).then((j) => {
+    if (speakCur !== s || s.batchId !== bid) return;
+    if (!j.ok || !j.data_url) throw new Error('no audio');
+    const a = new Audio(j.data_url); s.a = a;
+    if (s.btn) { s.btn.textContent = '■'; s.btn.classList.remove('busy'); }
+    a.onended = () => { if (speakCur === s) { stopSpeak(); hfResume(); } };
+    a.onerror = () => { if (speakCur === s) { stopSpeak(); toast('Playback failed'); hfResume(); } };
+    return a.play();
+  }).catch(() => { if (speakCur === s) { stopSpeak(); toast('Voice reply failed'); hfResume(); } });
+}
+function speakFeed(s, ab) {
+  const ctx = speakCtx();
+  let bytes = new Uint8Array(ab);
+  if (s.carry) { const j = new Uint8Array(s.carry.length + bytes.length); j.set(s.carry); j.set(bytes, s.carry.length); bytes = j; s.carry = null; }
+  const usable = bytes.length - (bytes.length % 2);
+  if (bytes.length !== usable) s.carry = bytes.slice(usable);
+  if (!usable) return;
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, usable / 2);
+  const buf = ctx.createBuffer(1, pcm.length, s.rate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.connect(ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.03, s.next);
+  try { src.start(at); } catch (e) { return; }
+  s.next = at + buf.duration; s.srcs.add(src);
+  if (!s.started) { s.started = true; s.ttfb = performance.now() - s.t0; if (s.btn) { s.btn.textContent = '■'; s.btn.classList.remove('busy'); } }
+  src.onended = () => {
+    s.srcs.delete(src);
+    if (!s.srcs.size && s.endRecv && speakCur === s) {
+      stopSpeak(); hfResume();
+      fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(
+        { t: 'speak', chars: s.chars, ttfb_ms: Math.round(s.ttfb || 0), total_ms: Math.round(performance.now() - s.t0) }) }).catch(() => {});
+    }
+  };
+}
 async function speakText(raw, btn) {
   const toggleOff = speakCur && btn && speakCur.btn === btn;
   stopSpeak();
@@ -896,20 +957,30 @@ async function speakText(raw, btn) {
   const text = speechPrep(raw);
   if (!text) { toast('Nothing to read aloud'); return; }
   if (btn) { btn.textContent = '…'; btn.classList.add('busy'); }
+  const gen = ++speakGen;
+  const s = { btn, ws: null, srcs: new Set(), rate: 24000, next: 0, started: false,
+              endRecv: false, carry: null, a: null, t0: performance.now(), ttfb: 0,
+              chars: text.length, batchId: 0 };
+  speakCur = s;
+  const fallback = () => { if (speakCur !== s || gen !== speakGen) return;
+    try { if (s.ws) { s.ws.onclose = null; s.ws.onmessage = null; s.ws.close(); } } catch (e) {}
+    s.ws = null; speakBatch(text, s); };
   try {
-    const j = await vPost('/api/audio/speak', { text });
-    if (!j.ok || !j.data_url) throw new Error('no audio');
-    const a = new Audio(j.data_url);
-    speakCur = { a, btn };
-    a.onended = () => { const wasCur = speakCur && speakCur.a === a; if (wasCur) stopSpeak(); if (wasCur) hfResume(); };
-    a.onerror = () => { if (speakCur && speakCur.a === a) { stopSpeak(); toast('Playback failed'); hfResume(); } };
-    if (btn) btn.textContent = '■';
-    await a.play();
-  } catch (e) {
-    if (btn) { btn.textContent = '🔊'; btn.classList.remove('busy'); }
-    toast('Voice reply failed: ' + (e && e.message || e));
-    hfResume();
-  }
+    s.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/audio/speak-stream');
+  } catch (e) { return speakBatch(text, s); }
+  s.ws.binaryType = 'arraybuffer';
+  s.ws.onopen = () => { if (gen !== speakGen || speakCur !== s) return;
+    s.ws.send(JSON.stringify({ text })); s.ws.send(JSON.stringify({ done: true })); };
+  s.ws.onmessage = (ev) => {
+    if (gen !== speakGen || speakCur !== s) return;
+    if (typeof ev.data !== 'string') return speakFeed(s, ev.data);
+    let f; try { f = JSON.parse(ev.data); } catch (e) { return; }
+    if (f.type === 'start') s.rate = f.sample_rate || 24000;
+    else if (f.type === 'end') { s.endRecv = true; if (!s.started) { stopSpeak(); hfResume(); } }
+    else if (f.type === 'fallback' || f.type === 'error') fallback();
+  };
+  s.ws.onclose = () => { if (gen === speakGen && speakCur === s && !s.started && !s.a) fallback(); };
+  s.ws.onerror = () => {};
 }
 function startWave(stream) {
   try {
@@ -1145,20 +1216,62 @@ function callReasoningRestore(c) {
   if (sid) rpc('config.set', { session_id: sid, key: 'reasoning', value: c.prevEffort }).catch(() => {});
 }
 
+/* -------- voice persona -------- On a call the model otherwise answers with
+ * desktop-length markdown read aloud (the hermes-relay complaint, 10-22). The
+ * gateway personality is an APPENDED ephemeral overlay — prompt cache survives
+ * — so a call pins the `voice` persona (agent.personalities.voice in
+ * ~/.hermes/config.yaml) and restores the previous value at call end. config.set
+ * persists globally, so the hc_persona flag lets a tab that died mid-call
+ * self-heal the global value on next boot. */
+async function callPersonaSet() {
+  if (!CALL || CALL.persona) return;
+  const sid = S.active && S.active.sid; if (!sid) return;
+  try {
+    const g = await rpc('config.get', { session_id: sid, key: 'personality' });
+    CALL.prevPersona = (g && g.value) || 'none';
+    CALL.persona = true;
+    localStorage.setItem('hc_persona', CALL.prevPersona);
+    await rpc('config.set', { session_id: sid, key: 'personality', value: 'voice' });
+  } catch (e) { CALL.persona = false; localStorage.removeItem('hc_persona'); }   // never wedge a call over settings
+}
+function callPersonaRestore(c) {
+  if (!c || !c.persona) return;
+  const sid = S.active && S.active.sid;
+  if (sid && c.prevPersona) rpc('config.set', { session_id: sid, key: 'personality', value: c.prevPersona }).catch(() => {});
+  localStorage.removeItem('hc_persona');
+}
+function personaStaleGuard() {                           // once per boot, after gateway.ready
+  const prev = localStorage.getItem('hc_persona');
+  if (prev === null) return;
+  localStorage.removeItem('hc_persona');
+  rpc('config.set', { key: 'personality', value: prev || 'none' }).catch(() => {});
+}
+
 async function startCall() {
   if (CALL) return;
   if (V) cancelVoice();
+  stopSpeak();
   if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
     toast('Calls need HTTPS — open /mic-setup, trust the cert, then reopen at https://' + location.hostname + ':' + (S.securePort || 8899));
     return;
+  }
+  /* session stickiness: a call lands on the SAME session as the previous call
+   * (warm prompt cache → fast first turn) instead of minting a fresh session on
+   * every page reload (~8s cold prefill on this 84k-char prompt). A stale key
+   * just falls through to send()'s lazy create. */
+  if (!S.active || !S.active.sid) {
+    const prevKey = localStorage.getItem('hc_callsess');
+    if (prevKey) { try { await openSession({ id: prevKey }); } catch (e) {} }
   }
   CALL = { st: 'warm', muted: false, tts: true, sp: null, ctx: null, stream: null, node: null, mute: null,
            wl: null, ignoreUntil: performance.now() + 400, pre: [], preMax: Math.ceil(CT.preMs / CT.frameMs),
            frames: null, active: false, hot: 0, voicedMs: 0, silentMs: 0, bargeMs: 0, speakAt: 0,
            carry: null, raw: null, rate: 48000, sttSidecar: false,
-           pinned: false, think: 'none', prevEffort: null };
+           pinned: false, think: 'none', prevEffort: null,
+           persona: false, prevPersona: null, tEnd: 0, tStt: 0, tSent: 0, tTok: 0, tAud: 0 };
   callUi(true); callState('warm'); callThinkLabel();
   callReasoningSet(CALL.think);   /* fire-and-forget: pin session reasoning ('none' = instant) for the call */
+  callPersonaSet();               /* fire-and-forget: spoken-style persona for the whole call */
   $('callMute').classList.remove('off'); $('callMute').textContent = '🎙️';
   $('callSpk').classList.remove('off'); $('callSpk').textContent = '🔊';
   $('callHint').textContent = 'Barge-in built in — talk while Hermes speaks and it stops.';
@@ -1215,6 +1328,7 @@ function endCall(reason) {
   if (!c.sttSidecar) vPost('/api/audio/stt-lease', { lease: 'web-call', active: false }).catch(() => {});
   vPost('/api/audio/tts-lease', { lease: 'web-call', active: false }).catch(() => {});
   callReasoningRestore(c);
+  callPersonaRestore(c);
   callUi(false);
   if (reason) toast('Call ended — ' + reason);
 }
@@ -1271,7 +1385,7 @@ function callFrame(fr) {
       if (CALL.silentMs >= CT.stopMs || CALL.voicedMs >= CT.maxMs) {
         const ok = CALL.voicedMs >= CT.minVoicedMs && CALL.silentMs >= CT.stopMs;
         const f = CALL.frames; CALL.frames = null; CALL.active = false; CALL.hot = 0;
-        if (ok) callTranscribe(f); else callRelisten();
+        if (ok) { CALL.tEnd = performance.now(); callTranscribe(f); } else callRelisten();
       }
     }
   } else if (CALL.st === 'speak') {
@@ -1309,7 +1423,7 @@ async function callTranscribe(frames) {
     if (!CALL) return;
     const txt = String(j.transcript || j.text || '').trim();
     if (!txt) { return callRelisten(); }           // silence / hallucination-filtered: quietly re-listen
-    callLine('you', txt);
+    callLine('you', txt); CALL.tStt = performance.now();
     await callSend(txt);
   } catch (e) {
     if (!CALL) return;
@@ -1324,8 +1438,11 @@ async function callSend(txt) {
   el.value = txt;
   el.dispatchEvent(new Event('input'));
   if (!CALL.pinned) await callReasoningSet(CALL.think);   /* lazy session was created by a pre-call race: make sure the pin landed before the first turn */
-  callState('think'); CALL.turnDone = false;
-  try { await send(); } catch (e) {
+  callState('think'); CALL.turnDone = false; CALL.tSent = performance.now();
+  try {
+    await send();
+    try { if (S.active && S.active.key) localStorage.setItem('hc_callsess', S.active.key); } catch (e) {}
+  } catch (e) {
     if (!CALL) return;
     callLine('sys', '⚠️ send failed: ' + (e.message || e));
     callRelisten();
@@ -1394,7 +1511,7 @@ function spSchedule(sp, ab) {
   sp.srcs.add(src);
   src.onended = () => sp.srcs.delete(src);
   if (!sp.started) {
-    sp.started = true; CALL.speakAt = performance.now();
+    sp.started = true; CALL.speakAt = performance.now(); CALL.tAud = performance.now();
     if (CALL.st === 'think' || CALL.st === 'warm' || CALL.st === 'muted') callState('speak');
   }
 }
@@ -1405,12 +1522,27 @@ function spDrain(sp) {
     if (!CALL || CALL.sp !== sp) return;
     if (CALL.ctx && CALL.ctx.currentTime < sp.next - 0.06) return spDrain(sp);
     spClose(sp);
+    callMetric();
     if (CALL && (CALL.st === 'speak' || CALL.st === 'think')) callRelisten();
   }, rem + 140);
+}
+/* Per-stage voice-turn timings → /api/metrics (jsonl on disk + docker logs).
+ * stt_ms: endpoint→transcript; tok_ms: send→first delta; aud_ms: endpoint→first
+ * audio out loud. These numbers drive every Phase 2 latency decision. */
+function callMetric() {
+  if (!CALL || !CALL.tEnd) return;
+  const t = { t: 'callturn',
+    stt_ms: CALL.tStt ? Math.round(CALL.tStt - CALL.tEnd) : null,
+    tok_ms: CALL.tTok && CALL.tSent ? Math.round(CALL.tTok - CALL.tSent) : null,
+    aud_ms: CALL.tAud ? Math.round(CALL.tAud - CALL.tEnd) : null,
+    total_ms: Math.round(performance.now() - CALL.tEnd) };
+  CALL.tEnd = CALL.tStt = CALL.tTok = CALL.tSent = CALL.tAud = 0;
+  fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) }).catch(() => {});
 }
 function callFeed(t) {   // message.delta hook
   if (!CALL || !CALL.tts || !t) return;
   if (CALL.st !== 'think' && CALL.st !== 'speak') return;   // barge captured a new utterance: stay quiet
+  if (!CALL.tTok && CALL.tSent) CALL.tTok = performance.now();
   if (!CALL.sp) callOpenSpeak();
   if (CALL.sp) spSend(CALL.sp, { text: t });
 }
@@ -1427,6 +1559,7 @@ function callTurnDone(silent, raw) {   // finishStream hook (message.complete / 
     callOpenSpeak();                                   // no deltas streamed (tool-only turn, race): speak the whole reply
     if (CALL.sp) { spSend(CALL.sp, { text: raw }); CALL.sp.doneSent = true; spSend(CALL.sp, { done: true }); }
   } else if (CALL.st === 'think') {
+    callMetric();
     callRelisten();                                    // tts off or empty reply: straight back to listening
   }
 }
@@ -1491,6 +1624,33 @@ function paintSpeakBtn() { $('btnSpeak').classList.toggle('on', S.autoSpeak);
   $('btnSpeak').title = S.autoSpeak ? 'Auto-speaking replies (click for silent)' : 'Auto-speak replies (click to enable)'; }
 paintSpeakBtn();
 $('btnSpeak').onclick = () => { S.autoSpeak = !S.autoSpeak; localStorage.setItem('hc_autospeak', S.autoSpeak ? '1' : '0'); paintSpeakBtn(); if (!S.autoSpeak) stopSpeak(); };
+/* -------- voice picker (TTS speaker) -------- qwentts.cpp server speakers.
+ * Applied via PUT /api/config (gateway deep-merge; TTS reloads per request —
+ * hot swap, no restart). Popover + select are in the topbar markup. */
+const VOICES = ['serena', 'vivian', 'uncle_fu', 'ryan', 'aiden', 'ono_anna', 'sohee', 'eric', 'dylan'];
+(function voicePicker() {
+  const pop = $('voicePop'), sel = $('voiceSel'), btn = $('btnVoice');
+  if (!pop || !sel || !btn) return;
+  sel.innerHTML = VOICES.map((v) => `<option value="${v}">${v.replace(/_/g, ' ')}</option>`).join('');
+  fetch('/api/config').then((r) => (r.ok ? r.json() : {})).then((cfg) => {
+    const t = (cfg && (cfg.config || cfg) || {}).tts || {};
+    const v = String(t.voice || (t.qwen3 || {}).voice || '').toLowerCase();
+    if (VOICES.includes(v)) sel.value = v;
+  }).catch(() => {});
+  btn.style.display = '';
+  btn.onclick = () => { pop.hidden = !pop.hidden; };
+  $('voiceClose').onclick = () => { pop.hidden = true; };
+  $('voiceTest').onclick = () => speakText('Okay, this is how I sound now.', null);
+  sel.onchange = async () => {
+    try {
+      const r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: { tts: { provider: 'qwen3', voice: sel.value } } }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      toast('Voice set: ' + sel.value.replace(/_/g, ' '));
+      speakText('Okay, this is how I sound now.', null);
+    } catch (e) { toast('Could not change voice: ' + (e.message || e)); }
+  };
+})();
 document.addEventListener('pointerdown', function vUnlock() {
   try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='); a.volume = 0; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 }, { once: true });

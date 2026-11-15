@@ -295,6 +295,7 @@ function filterSearch(body, ids, comfyToo) {
 
 const PASSTHROUGH = {
   '/api/sessions': (u) => '/api/sessions' + (u.search || ''),
+  '/api/config': (u) => '/api/config' + (u.search || ''),   // voice picker reads/writes tts.* (deep-merge PUT, hot)
   '/api/search': (u) => '/api/sessions/search' + (u.search || ''),
   '/api/session-messages': (u) => `/api/sessions/${encodeURIComponent(u.searchParams.get('id') || '')}/messages?` + (() => {
     const q = new URLSearchParams(u.search); q.delete('id'); return q.toString();
@@ -326,7 +327,12 @@ async function handleApi(req, res, u) {
       backend: BACKEND, backend_reachable: !!sess,
       wants_login: !sess && (!USER || !PASS),
       mic_url: process.env.MIC_URL || '',
-      secure_origin: !!HTTPS_CERT && fs.existsSync(HTTPS_CERT),
+      // secure_origin = the origin the CLIENT reaches us over (TLS socket, or
+      // X-Forwarded-Proto https when Caddy terminates a real LE cert);
+      // https_ready = the self-signed :8899 listener the mic-setup path needs.
+      // The watchdog asserts https_ready; browsers assert the real thing.
+      secure_origin: !!(req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'),
+      https_ready: !!(HTTPS_CERT && fs.existsSync(HTTPS_CERT)),
       secure_port: HTTPS_PORT,
       stt: STT_URL ? 'sidecar' : 'gateway',
     });
@@ -362,6 +368,22 @@ async function handleApi(req, res, u) {
       }).catch((e) => json(res, 502, { error: 'stt sidecar: ' + (e.message || e) }));
     });
     return;
+  }
+  if (u.pathname === '/api/metrics' && req.method === 'POST') {
+    // Voice-latency turn logs from the client (call turns + read-aloud). One JSON
+    // line per turn: console (docker logs) + /metrics/turns.jsonl (volume mount,
+    // declared in redeploy.sh). Never rejects for content reasons — metrics must
+    // never break the flow that reports them.
+    // readBody already JSON-parses (and swallows parse errors as {}) — use it directly.
+    let obj;
+    try { obj = await readBody(req, 8192); } catch (e) { return json(res, 200, { ok: 1 }); }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Object.keys(obj).length) return json(res, 200, { ok: 1 });
+    obj.ts = new Date().toISOString();
+    obj.ip = req.socket.remoteAddress || '';
+    const line = JSON.stringify(obj).replace(/[\r\n]+/g, ' ');
+    console.log('[turn] ' + line);
+    fs.appendFile('/metrics/turns.jsonl', line + '\n', () => {});
+    return json(res, 200, { ok: 1 });
   }
   const map = PASSTHROUGH[u.pathname];
   if (!map) return json(res, 404, { error: 'unknown api path' });
