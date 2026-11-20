@@ -728,3 +728,20 @@ adjacent in pinned section though C.pinned=false, no day header between; 100-row
 list no dupes, zero .child rows preceded by a day header; load-older pagination
 clean; mobile 390 no overflow; branch-display regression gate re-run green;
 probes fenced-deleted. Briefs: BRANCH-ORDER-BRIEF.md + BRANCH-ORDER-FIX-BRIEF.md.
+
+## local-id true branches were filtered as runtime noise (2026-11-20, DSH round 4)
+
+Symptom (user-reported): parent 20261119_151315_5f6286 showed no tied child
+local-fa2d03d1… in the web list. Cause: desktop/TUI-runtime forks are STORED
+sessions whose id is `local-<hash>` with BOTH parent_session_id and
+_branched_from; `isRuntimeRow` (id starts local- AND (parent OR no messages))
+dropped them before grouping ran. 27 such true branches existed (17 unarchived),
+all invisible in the main list (search showed them — search rows lack
+parent_session_id so the filter never matched there).
+Fix (one line): `isRuntimeRow` exempts rows carrying `_branched_from` — true
+branches are never runtime noise; subagent (_delegate_from) and empty local-
+rows stay filtered. Gate on the REAL pair (no probes): child adjacent after
+parent with _grouped/_group_root, .child + ⑂ badge + "branch of <parent title>"
+preview, group-key ordering respected, 17 local- branches visible, 3 in the
+archived page, zero noise rows, mobile 390 clean, full-list invariant sweep
+(no dupes, zero orphan children). Brief: BRANCH-LOCALID-FIX-BRIEF.md.

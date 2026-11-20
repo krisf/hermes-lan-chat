@@ -652,7 +652,9 @@ function filterHidden(body) {
 // `local` platform (chats started in agent panes — e.g. "Qwen promo for Hermes
 // usage") — real, titled, resumable, MUST be listed. `source` copies whatever
 // the originating client was ('local', 'gui', …) and is NOT a marker.
-const isRuntimeRow = (r) => String(r.id || '').startsWith('local-') && (!!r.parent_session_id || !r.message_count);
+// True branches (_branched_from) are stored sessions, never runtime noise —
+// desktop-runtime forks keep local- ids AND a parent pointer, so exempt them.
+const isRuntimeRow = (r) => !r._branched_from && String(r.id || '').startsWith('local-') && (!!r.parent_session_id || !r.message_count);
 function filterList(body, comfyToo) {
   try {
     const d = JSON.parse(body);
