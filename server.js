@@ -669,6 +669,70 @@ function filterList(body, comfyToo) {
     return JSON.stringify(d);
   } catch (_) { return body; }
 }
+/* Group branch (fork) sessions under their parent for the list view: a branch
+ * renders immediately after its parent row, the parent+children group sorts by
+ * the NEWEST activity of ANY member (a fresh branch message bumps the whole
+ * group up), multi-level forks collapse under the topmost ancestor present in
+ * the list, and a pinned member hoists the whole group into the pinned
+ * section. Pure and deterministic: input rows are never mutated (shallow
+ * copies only where a marker is added) and the output is a permutation of the
+ * input. An ORPHAN branch (parent not in the list) is its own root: no child
+ * markers, renders as an ordinary standalone row. */
+function groupBranches(list) {
+  const ts = (r) => r.last_active || r.started_at || 0;
+  const byId = new Map(list.map((r) => [r.id, r]));
+  // Walk _branched_from up to the topmost ancestor present in the list.
+  // Stop conditions: no parent / parent absent (orphan) / depth cap / cycle.
+  const rootOf = (row) => {
+    const seen = new Set([row.id]);          // per-row visited set (cycle guard)
+    let cur = row, depth = 0;
+    while (cur._branched_from && byId.has(cur._branched_from) && depth < 16) {
+      const parent = byId.get(cur._branched_from);
+      if (seen.has(parent.id)) break;        // cycle: stop where we stand
+      seen.add(parent.id);
+      cur = parent;
+      depth++;
+    }
+    return cur;
+  };
+  // Groups exist ONLY for resolved roots — a child must never keep a phantom
+  // group of its own (it would tie the parent's key, win the started_at
+  // tie-break, and emit the child early as an unmarked standalone row).
+  const groups = new Map();
+  for (const r of list) if (rootOf(r) === r) groups.set(r.id, { root: r, members: [r] });
+  for (const r of list) {
+    const root = rootOf(r);
+    if (root === r) continue;
+    const g = groups.get(root.id);
+    if (g) g.members.push(r);
+    else if (!groups.has(r.id)) groups.set(r.id, { root: r, members: [r] }); // pathological cycle/depth fallback: standalone, never dropped
+  }
+  const gs = [...groups.values()];
+  for (const g of gs) {
+    const kids = g.members.filter((m) => m !== g.root)
+      .sort((a, b) => (ts(b) - ts(a)) || ((b.started_at || 0) - (a.started_at || 0))
+        || String(a.id).localeCompare(String(b.id)));
+    g.members = [g.root, ...kids];
+    g.key = Math.max(...g.members.map(ts));            // group order = newest member activity
+    g.pinned = g.members.some((r) => r.pinned);        // any pinned member hoists the group
+  }
+  gs.sort((a, b) => ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || (b.key - a.key)
+    || ((b.root.started_at || 0) - (a.root.started_at || 0))
+    || String(a.root.id).localeCompare(String(b.root.id)));   // deterministic pagination
+  const out = [], done = new Set();                    // done: keeps output a strict permutation
+  for (const g of gs) {
+    if (!done.has(g.root.id)) {
+      done.add(g.root.id);
+      out.push(g.pinned ? { ...g.root, _group_pinned: true } : g.root);   // standalone pinned rows get the marker too
+    }
+    for (const m of g.members) {
+      if (m === g.root || done.has(m.id)) continue;
+      done.add(m.id);
+      out.push({ ...m, _grouped: true, _group_root: g.root.id });
+    }
+  }
+  return out;
+}
 function filterSearch(body, ids, comfyToo) {
   try {
     const d = JSON.parse(body);
@@ -851,7 +915,8 @@ async function handleApi(req, res, u) {
       // an archived listing must show only archived rows or the toggle lies.
       const onlyArch = u.searchParams.get('archived') === 'only';
       const list = onlyArch ? filtered.filter(r => r.archived) : filtered;
-      const page = list.slice(offset, offset + limit);
+      const grouped = groupBranches(list);
+      const page = grouped.slice(offset, offset + limit);
       json(res, 200, { sessions: page, count: list.length, total: list.length,
                        offset, limit, has_more: offset + page.length < list.length,
                        exhausted });

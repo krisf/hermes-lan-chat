@@ -695,3 +695,36 @@ parent row unbadged; zero subagent rows badged; search results badge real
 branches via the lazy path (parent outside the loaded page resolves via GET);
 mobile 390px no overflow; zero pageerrors; probes fenced-deleted.
 Brief/provenance: BRANCH-DISPLAY-BRIEF.md (DSH round, operator-reviewed diff).
+
+## Branch grouping + group-level ordering (2026-11-20, DSH rounds 2-3)
+
+Feature: a branch renders immediately AFTER its parent row (indented `.srow.child`
+with a left rule), and the parent+children group sorts by the NEWEST activity of
+ANY member — a fresh message in a branch bumps the whole group (and the parent)
+up the list. Multi-level forks collapse under the topmost ancestor present in the
+list. A pinned ANY-member hoists the whole group into the 📌 section.
+
+Mechanism: server.js `groupBranches(list)` runs in the /api/sessions handler
+AFTER filterList/archived filtering, BEFORE the offset/limit slice. Pure,
+deterministic, length-preserving permutation; marked shallow copies only:
+children get `_grouped:true` + `_group_root:<id>`, pinned-group roots get
+`_group_pinned:true`. Group key = max member ts; ties: root.started_at desc,
+root.id asc. Orphans (parent filtered out / other page / archived mismatch)
+render standalone with NO markers. Client renderSessions: day headers skipped
+for `_grouped`/`_group_pinned` rows (children belong to the parent's section);
+📌 header fires on `_group_pinned || s.pinned`; payload order is never re-sorted.
+
+PHANTOM-GROUP BUG (round-3 fix, gate-proven): initializing a group for EVERY row
+lets a child's empty phantom group tie the parent's max-key and WIN the
+started_at tie-break → child emits early unmarked, then the `done` set skips it
+under the parent (list showed X, C, P instead of X, P, C; pinning masked it).
+Groups must be created ONLY for resolved roots (two-pass), with a standalone
+fallback if a resolved root is absent (cycle/depth pathology) so no row is ever
+dropped. The `done` set stays as the permutation safety net.
+
+Gates (all green): X newer than P → X, P, C adjacent with .child+badge; message
+in C → group jumps above X, C still adjacent; pin P → 📌 header before P, C
+adjacent in pinned section though C.pinned=false, no day header between; 100-row
+list no dupes, zero .child rows preceded by a day header; load-older pagination
+clean; mobile 390 no overflow; branch-display regression gate re-run green;
+probes fenced-deleted. Briefs: BRANCH-ORDER-BRIEF.md + BRANCH-ORDER-FIX-BRIEF.md.
