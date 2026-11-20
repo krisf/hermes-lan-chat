@@ -208,6 +208,135 @@ History/rename/pin/delete use REST through the proxy:
 
 ## Notes
 
+### Idle-runtime rehydration — "session not found" after tab-away (11-15 fix)
+The gateway can drop a session's RUNTIME while a tab is away (idle eviction /
+gateway restart); the STORED key survives and `session.resume` re-creates the
+runtime (what every openSession does). Before the fix, returning to a
+long-lived tab and sending surfaced "Session not found" because nothing
+re-hydrated. Now: `rehydrateActive(force)` resumes the active key silently
+(defer_history + omit_messages + close_on_disconnect:false), updates
+S.active.sid/S.mySids when the runtime id changed, and is viewGen-guarded.
+Called from (a) `resumeRefresh()` when the WS survived the tab-away, (b) the
+`gateway.ready` handler on every reconnect, (c) `submitRehydrating()` — the
+send wrapper that retries ONCE after rehydrating when prompt.submit fails
+with /session not found|not_found|unknown session/i. The streaming guard
+(`S.streaming && !force` → skip) never disturbs a live turn; the send path
+forces because a not-found submit proves the runtime is gone. Gate
+(Playwright): establish a probe session, wait `!S.streaming`, fake
+S.active.sid, call resumeRefresh() → sid restored; fake again and send →
+reply arrives via auto-recovery; zero "not found" sys bubbles.
+
+### Search results survive background refreshes (11-15 regression fix)
+`renderSearch` paints into `#sesslist`, but MANY paths repaint that box via
+`renderSessions()` (sessions.changed, `sessionsDirty()` debounced 1.2s from
+ANY stream event, the 25s backstop interval, rename/pin/delete resyncs) —
+after the search moved from client-side filtering to `/api/search`, those
+repaints stomped results back to the unfiltered list ~1s after typing.
+Rules: `renderSessions()` returns early while `#q` has text (re-painting
+`S.searchRes` instead); the input handler stores `S.searchRes`; the archived
+toggle clears the search box (toggling archives exits search — otherwise the
+suppressed render makes the toggle look dead). Gate (Playwright): search,
+then force `loadSessions()`, `sessionsDirty()` (wait >1.2s), and a raw
+`renderSessions()` — row count must stay == `S.searchRes.length` through all
+three; clearing `#q` must restore the full list.
+
+### Model picker persistence (11-15 fix)
+`S.pickModel` = the user's remembered model pick. It survives every session
+state: selected with NO session yet (picker before first send), a `+ new
+session` click, and the lazy session mint inside `send()`. The 11-15 bug:
+`session.create` returns the gateway DEFAULT model, and `applySessionInfo`
+applied it before the send-time guard — snapping the picker back to Maple and
+running Maple no matter what was picked; the guard itself also hardcoded the
+old two-model world. Rules now:
+- `session.create` in `send()` must NOT `applySessionInfo` (default ≠ intent);
+  `newSession()` re-applies `S.pickModel` after the meta line so the caption
+  shows the model the session REALLY runs.
+- Send guard = four-model allow-list off `S.pickModel` first, select value
+  second, local fallback last.
+- `S.freshSid` marks a session minted by THIS client until its first
+  `prompt.submit`; a `session.info` carrying the default model while fresh is
+  stale — `applySessionInfo` keeps the pick and re-applies it ONCE.
+- `applySessionInfo` adopting a session's model also updates `S.pickModel`
+  (opening an old Maple session makes Maple the remembered pick again).
+Gate: Playwright — pick qwen4 in the blank view, Enter, assert select still
+`qwen4-max-preview` AND the DB row `model=qwen4-max-preview`; then +new,
+assert picker carries the pick. DB truth beats the UI (both were wrong before).
+
+### Mobile "scrolls past the app" fix (11-15)
+Installed-app symptom: the page scrolls/pans way past the intended view.
+Root cause was NOT vh/dvh — the TOPBAR is a `flex-wrap:nowrap` row of 8+
+inflexible controls (menu, model select, 💭 🔊 🔔 ✎📌 🗑 shown on session
+open) whose combined min width (~670px) exceeded the phone viewport; on
+mobile WebKit that widens the LAYOUT VIEWPORT itself (`innerWidth` reported
+668 on a 390px phone) and the browser lets you pan into the void, zooming
+everything out. Diagnosis recipe: compare `documentElement.scrollWidth` vs
+`innerWidth` vs viewport, then bisect by hiding subtrees (`display:none` →
+re-read scrollWidth) — the widest-element scan finds nothing because flex
+overflow is the SUM, not one element. Fixes: topbar `flex-wrap:wrap` +
+compact padding on mobile, model select capped via container
+`.modelpick{max-width}` + `select{max-width:100%}` (a stale `max-width:190px`
+ON the select beat the 100% and bled over the neighbouring button),
+text-on-buttons (`✎ rename`, `📌 pinned`) wrap their label in
+`<span class="btxt">` which is `display:none` on mobile, and
+`html{overflow-x:clip}` as the belt so no future pane can widen the viewport.
+Gate: Playwright mobile context must show `scrollWidth == innerWidth == 390`
+and window `scrollHeight == clientHeight`; capped inner scrollers
+(`.tool .out`, `.think .tk` at 260/280px) scrolling is by design.
+
+### PWA (iOS/Android install) + web push (11-15, mirrors the tapo-viewer PWA)
+Installable app experience, no stores/APK — same pattern as tapo-viewer's
+`PLAN-pwa-20261115`:
+- **Installable origin is `https://chat.krisforbes.ca`** (Caddy TLS via DNS-01,
+  record now **orange-proxied through Cloudflare** — see Edge chain below).
+  Plain LAN/tailnet HTTP stays fully functional but installs/push need a
+  secure origin (Chromium/Safari rule), so phones should use the domain.
+- `public/manifest.webmanifest` + icons (`icon-192/512`, dedicated
+  `icon-maskable-512.png` with safe-zone padding, `apple-touch-icon`),
+  standalone display, `/?call=1` shortcut. `public/sw.js` v2: shell precache,
+  navigations network-first with offline fallback page, **NEVER intercepts
+  /api, /ws, /gate** — all live traffic network-direct.
+- Install UX: Android 📲 button appears on `beforeinstallprompt` and calls
+  `prompt()`; iOS gets a dismissible "Share → Add to Home Screen" banner
+  (`localStorage hc_ios_dismiss`); both hidden in standalone mode. CSS
+  `[hidden]{display:none!important}` — an inline `display:flex` overriding the
+  `hidden` attribute made the banner immortal (found by the browser gate).
+- **Web push "reply ready"**: `web-push` npm + VAPID keys from
+  `~/.hermes/secrets/hermes-chat-vapid.env` (env `VAPID_PUBLIC_KEY/PRIVATE/SUBJECT`;
+  keys NEVER in repo/bundles). Subscriptions persist in `/data` (bind mount
+  `~/.hermes/lan-chat-data`, survives redeploys; 404/410 auto-prune).
+  Trigger: the WS bridge sniffs `prompt.submit` (marks a pending turn) and
+  `message.complete` (closes it); push fires ONLY if no open web client is
+  viewing that session (`hc.view` control frames carry `{session_id, visible}`,
+  consumed by the proxy, never forwarded to the backend) — desktop-driven
+  chats never push, and a visible phone watching the chat doesn't ping itself.
+  Phone died mid-turn → 20s poller closes the pending via `/api/sessions/<id>`
+  quiet-period (40s+ since start, 25s no activity), TTL 45min, 45s/session cooldown.
+  Click → `/?session=<id>` deep link (client waits for the list, `openSession`).
+- 🔔 topbar button: status/enable/disable/test per device; iOS non-standalone
+  gets the add-to-homescreen hint instead (iOS push requires installed app).
+- E2E gate script pattern: Playwright with `--host-resolver-rules=MAP
+  chat.krisforbes.ca <edge-ip>`; headless Chromium has NO push service —
+  inject a fake subscription via `/api/push/subscribe` and assert the server
+  decision line `[push] "💬 Hermes reply ready" → ...` in docker logs.
+
+### Edge chain + real client IP (11-15)
+`chat.krisforbes.ca` → **Cloudflare (orange)** → home WAN → UDR7 L7 forwarder
+→ **CaddyV2 (Unraid :2443)** → this app :8898. The UDR7 forwarder DESTROYS
+`X-Forwarded-For` (stamps itself `192.168.0.1`) and grey-cloud hostnames
+therefore NEVER deliver the real client IP to any app behind it. Cloudflare
+fixes this: its `CF-Connecting-IP` header survives the hop and carries the
+true visitor IP (verified: `[xff] cf=<real> xff=<CF egress> real=<CF egress>`).
+The app (`TRUST_XFF=1`) resolves the client as `CF-Connecting-IP` >
+leftmost `X-Forwarded-For` > `X-Real-IP`, only when the socket peer is
+private (our proxy chain). Geo-fence + brute-force buckets key on that IP,
+so the Canada-only fence and per-IP lockouts are REAL on the public origin.
+Honest caveat: a client that bypasses CF (direct-to-WAN) could forge
+`CF-Connecting-IP`; it would still face the login gate + lockout. `DEBUG_XFF=1`
+env logs one header-trace line per proxied request for diagnosis.
+```
+curl -H 'CF-Connecting-IP: 8.8.8.8' http://127.0.0.1:8898/   # → 403 (geo)
+```
+
 ### Geo-fence: Canadian IPs only (11-14, user order)
 Every request (HTTP + WS upgrade) is checked BEFORE the credential gate:
 - **Allowed unconditionally:** private/mesh space — RFC1918, loopback, link-local,
@@ -246,6 +375,30 @@ Testing recipe (keeps prod buckets clean): run a throwaway container
 `-e CHAT_USER=… -e CHAT_PASS=…` on `127.0.0.1:18898` and attack THAT — note
 loopback-dialed ports show source `172.17.0.1` (userland proxy), while
 `0.0.0.0`-published ports keep real source IPs.
+
+### Session delete (hardened 11-15 — the "deleted but still shows in the list" ghost)
+Reported symptom: delete returns success (UI clears the chat) but the row keeps
+showing until a HARD refresh. Server-side was verified CLEAN (tombstone in
+`state_meta` `gateway.retired_session.v1.*`, row gone from `GET /api/sessions`):
+the ghost lived purely in the browser list cache. Three client guards landed:
+1. **`loadSessions`/`loadMoreSessions` carry a request token (`_sessReq`)** —
+   a list response that STARTED before the delete (25s backstop mid-flight) may
+   no longer overwrite the list; previously its late arrival re-added the dead
+   row, and the `S.sessLoading` guard silently dropped the delete's own refresh.
+2. **`btnDel` checks `res.ok`** — the old code ran `.then()` unconditionally: a
+   `409 session_busy` (chat still live on another socket/phone tab) looked like
+   success, cleared the view, and the list reload put the row right back.
+   Now: failure = ⚠ bubble naming the reason, list resynced with `loadSessions(true)`.
+3. **Optimistic purge on success** — the row is spliced out of `S.sessAll` +
+   `S.myKeys` before any fetch lands, then `loadSessions(true)` re-syncs.
+   Delete now also fires `rpc session.close` on our runtime copy FIRST, so
+   deleting the chat you are sitting in doesn't 409 on your own lease.
+**Upstream API trap (verified 11-15, report: `UPSTREAM-delete-noop-runtime-id.md`):**
+`DELETE /api/sessions/<RUNTIME-session-id>` (the 8-hex `session_id` that
+`session.create` returns) hits the idempotent "already absent" shim and answers
+**200 `{"ok":true,"already_absent":true}` while deleting NOTHING** — only the
+`stored_session_id` row ever gets deleted. NEVER delete by runtime id; the
+client uses `key = r.stored_session_id` everywhere (btnRename/btnPin/btnDel).
 
 ### Archived chats (why sessions "disappear") + 🗄 toggle
 A chat can leave the list WITHOUT deletion: `archived=1` (soft-hide). Sources:
@@ -511,3 +664,34 @@ Headless note: Chrome `--app` does NOT report `display-mode: standalone`, so
 manifest fields incl. `shortcuts`/`display_override`/`orientation`) and marks
 display-mode as a real-device check item. Gate login in CDP tests must be
 FORM-ENCODED (`user=&pass=`) and cookie `hc_gate` set at plain-http host scope.
+
+## Branch display in the session list (2026-11-20, DSH-implemented)
+
+Defect: forked/branched sessions rendered as ordinary rows — no branch marker,
+no parent reference; web forks could also keep a NULL stored title (row showed
+preview-text/Untitled).
+
+Marker semantics (verified against gateway source + live DB):
+- `_branched_from` (list rows) / `model_config._branched_from` (full row) is the
+  ONLY true-branch marker. Subagent rows carry `_delegate_from`, /new-reset
+  children carry their own marker; ALL of them share `parent_session_id`, so
+  parent_session_id alone must NEVER badge a row.
+- `/api/sessions` rows include `_branched_from` → sidebar badges synchronously.
+- `/api/search` rows do NOT include it → `branchParentOf()` lazily fetches
+  `GET /api/session?id=` and parses `model_config` (JSON string), caching the
+  verdict per row id (null = checked, not a branch).
+- Parent titles are in no list payload: `parentTitleOf()` resolves cache →
+  S.sessAll/S.sessions → full-row GET → 'another chat' (fallback never cached).
+
+UI: `⑂ branch` badge (.badge.branch, accent-tinted) in the meta row; preview
+line becomes `branch of <parent title>` (70-char cap). Async DOM upgrades are
+connection-guarded (+ viewGen in renderSessions); dataset.sid keys every row.
+Both fork paths (forkCurrent, settleLeaseFork) persist the title via fenced
+`sessionFetch(stored_id,'PATCH',{title:<parent>+' (branch)'})` when
+`r.info.title` is absent, BEFORE loadSessions().
+
+Gates (all green): sidebar badge + resolved parent line on a real fork;
+parent row unbadged; zero subagent rows badged; search results badge real
+branches via the lazy path (parent outside the loaded page resolves via GET);
+mobile 390px no overflow; zero pageerrors; probes fenced-deleted.
+Brief/provenance: BRANCH-DISPLAY-BRIEF.md (DSH round, operator-reviewed diff).

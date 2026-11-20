@@ -71,7 +71,65 @@ const L_WIN = 15 * 60e3, L_MAX = 5, L_LOCK0 = 15 * 60e3, L_LOCKMAX = 6 * 3600e3;
 const G_WIN = 5 * 60e3, G_MAX = 40, G_PENALTY = 60e3;
 const lb = new Map();                       // ip -> { fails, win, lockUntil, strikes }
 let gFail = { n: 0, win: 0 };
-const clientIp = (req) => req.socket.remoteAddress || '?';
+const TRUST_XFF = process.env.TRUST_XFF === '1';
+const isPrivIp4 = (n) => Number.isFinite(n) && (
+  (n >>> 24) === 10 ||                          // 10.0.0.0/8
+  (n >>> 20) === 2753 ||                        // 172.16.0.0/12  (172*16 + 1)
+  (n >>> 16) === 49320 ||                       // 192.168.0.0/16
+  (n >>> 24) === 127 ||                         // loopback
+  (n >>> 22) === 401 ||                         // 100.64.0.0/10 CGNAT (tailnet)
+  (n >>> 16) === 43518);                        // 169.254.0.0/16
+function xffLeftmost(req) {
+  const x = req.headers['x-forwarded-for'];
+  if (!x) return '';
+  let s = String(x).split(',')[0].trim();
+  if (s.startsWith('::ffff:') && s.includes('.')) s = s.slice(7);
+  const v4 = parseV4(s);
+  if (v4 !== null) return s;
+  if (parseV6(s) !== null) return s;
+  return '';
+}
+function realClientIp(req) {
+  // Trust order (only consulted when the socket peer is private = our own proxy chain):
+  //   CF-Connecting-IP   -> set by Cloudflare when the record is orange-proxied;
+  //                         survives the UDR7 L7 forwarder (which stamps XFF=192.168.0.1
+  //                         and kills the real client IP on grey-cloud routes)
+  //   X-Forwarded-For    -> leftmost entry (Caddy default; real client when Caddy
+  //                         terminates directly, e.g. tailscale serve / future L4)
+  //   X-Real-IP          -> this estate's Caddy convention (header_up X-Real-IP {remote_host})
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf) {
+    let s = cf;
+    if (s.startsWith('::ffff:') && s.includes('.')) s = s.slice(7);
+    if (parseV4(s) !== null || parseV6(s) !== null) return s;
+  }
+  const x = xffLeftmost(req);
+  if (x) return x;
+  const r = String(req.headers['x-real-ip'] || '').trim();
+  if (r) {
+    let s = r;
+    if (s.startsWith('::ffff:') && s.includes('.')) s = s.slice(7);
+    if (parseV4(s) !== null || parseV6(s) !== null) return s;
+  }
+  return '';
+}
+const clientIp = (req) => {
+  const sock = req.socket.remoteAddress || '?';
+  if (TRUST_XFF) {
+    let s = String(sock);
+    if (s.startsWith('::ffff:') && s.includes('.')) s = s.slice(7);
+    const n = parseV4(s);
+    const privSock = (n !== null && isPrivIp4(n)) || s === '::1' || s === '?' || s.includes(':');
+    if (privSock) {
+      const x = realClientIp(req);
+      if (x) {
+        if (process.env.DEBUG_XFF === '1') console.log(`[xff] sock=${sock} cf=${req.headers['cf-connecting-ip'] || ''} xff=${req.headers['x-forwarded-for'] || ''} real=${req.headers['x-real-ip'] || ''} -> using ${x}`);
+        return x;                                 // single trusted reverse proxy hop (Caddy/CF)
+      }
+    }
+  }
+  return sock;
+};
 function bucket(ip) {
   const now = Date.now();
   let b = lb.get(ip);
@@ -109,6 +167,155 @@ setInterval(() => {
   for (const [k, v] of lb) if (v.lockUntil < now && now - v.win > L_WIN) lb.delete(k);
   if (lb.size > 10000) lb.clear();
 }, 600e3).unref?.();
+/* ---- web push: "reply ready" notifications (PWA, mirrors tapo PWA 11-15) --
+ * Fires when the agent finishes a turn in a session that was prompted from
+ * this web app AND no open web client is actually looking at it (window
+ * hidden / socket gone). Subscriptions persist under PUSH_DATA_DIR so phone
+ * installs survive redeploys. All sends are best-effort; push must NEVER
+ * break a chat. */
+const webpush = require('web-push');
+const PUSH_DATA_DIR = (() => {
+  const d = process.env.PUSH_DATA_DIR || '/data';
+  try { fs.accessSync(d, fs.constants.W_OK); return d; } catch { return path.join(__dirname, 'data'); }
+})();
+const PUSH_SUBS_FILE = path.join(PUSH_DATA_DIR, 'push_subscriptions.json');
+const PUSH_ON = !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+if (PUSH_ON) {
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@localhost',
+    process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+}
+let pushSubs = [];
+try { const j = JSON.parse(fs.readFileSync(PUSH_SUBS_FILE, 'utf8')); if (Array.isArray(j)) pushSubs = j; } catch { /* first boot */ }
+function saveSubs() {
+  const tmp = PUSH_SUBS_FILE + '.tmp';
+  try { fs.writeFileSync(tmp, JSON.stringify(pushSubs)); fs.renameSync(tmp, PUSH_SUBS_FILE); } catch (e) { console.error('[push] subs save failed:', e.message); }
+}
+const pushLast = new Map();     // tag -> ts (cooldown per session)
+const PUSH_COOLDOWN_MS = +(process.env.PUSH_COOLDOWN_S || 45) * 1000;
+function pruneGone(sub, why) {
+  const i = pushSubs.indexOf(sub);
+  if (i >= 0) { pushSubs.splice(i, 1); saveSubs(); }
+  console.warn(`[push] pruned subscription (${why})`);
+}
+async function sendPush(payload, subs) {
+  if (!PUSH_ON || !pushSubs.length) return { sent: 0, failed: 0 };
+  const list = subs || pushSubs.slice();
+  let sent = 0, failed = 0;
+  for (const sub of list) {
+    try {
+      await webpush.sendNotification(sub, JSON.stringify(payload), { TTL: 3600, urgency: 'high' });
+      sent++;
+    } catch (e) {
+      failed++;
+      if (e && (e.statusCode === 404 || e.statusCode === 410)) pruneGone(sub, String(e.statusCode));
+    }
+  }
+  if (subs) saveSubs();
+  console.log(`[push] "${payload.title}" → ${sent} sent, ${failed} failed (${pushSubs.length} subs)`);
+  return { sent, failed };
+}
+/* ---- turn-complete detector ----------------------------------------------
+ * pending: sid -> {t0, count0, title}. Created when the bridge forwards a
+ * prompt.submit (so we NEVER push for desktop-driven chats). Closed by the
+ * message.complete event when nobody is looking, or by a quiet-period poller
+ * when the browser socket died mid-turn (phone locked — the main use case). */
+const pending = new Map();
+const PENDING_MAX_AGE_MS = 45 * 60e3;
+const chatConns = new Set();    // open chat WebSockets (browser side)
+const connMeta = new WeakMap(); // ws -> {viewSid, visible}
+function viewerWatching(sid) {
+  for (const c of chatConns) {
+    if (c.readyState !== WebSocket.OPEN) continue;
+    const m = connMeta.get(c);
+    if (m && m.viewSid === sid && m.visible) return true;
+  }
+  return false;
+}
+function titleFromResult(r) {
+  try { return (r && (r.info && r.info.title || r.title || r.session && r.session.title)) || ''; } catch { return ''; }
+}
+function maybePushDone(sid, title) {
+  pending.delete(sid);
+  if (!PUSH_ON || !pushSubs.length || !sid) return;
+  if (viewerWatching(sid)) return;
+  const last = pushLast.get(sid) || 0;
+  if (Date.now() - last < PUSH_COOLDOWN_MS) return;
+  pushLast.set(sid, Date.now());
+  (async () => {
+    let t = title || '';
+    if (!t) {
+      try {
+        const sess = await ensureSession();
+        const r = await backendRequest('GET', `/api/sessions?limit=100&offset=0&order=recent`, null, sess.cookieHeader);
+        const j = (() => { try { return JSON.parse(r.body); } catch { return {}; } })();
+        const rows = j.sessions || j.items || [];
+        const row = rows.find((x) => x.id === sid);
+        t = (row && row.title) || '';
+      } catch { /* body stays generic */ }
+    }
+    sendPush({ title: '💬 Hermes reply ready', body: t || 'Your agent finished a reply', url: '/?session=' + encodeURIComponent(sid), tag: sid }).catch(() => {});
+  })();
+}
+function sniffBrowserJson(j) {
+  try {
+    if (!j || typeof j !== 'object') return;
+    const p = j.params;
+    if (j.method === 'hc.view' && p) {                    // client control frame: consume
+      const m = connMeta.get(j.__ws) || {}; m.viewSid = p.session_id || null; m.visible = !!p.visible; connMeta.set(j.__ws, m);
+      return;
+    }
+    if (j.method === 'prompt.submit' && p && p.session_id) {
+      pending.set(p.session_id, { t0: Date.now(), count0: 0, title: String(p.title_preview || '') });
+      const m = connMeta.get(j.__ws) || {}; m.viewSid = p.session_id; m.visible = m.visible !== false; connMeta.set(j.__ws, m);
+    } else if ((j.method === 'session.resume' || j.method === 'session.create') && p && p.session_id !== undefined) {
+      const m = connMeta.get(j.__ws) || {}; m.viewSid = p.session_id || null; connMeta.set(j.__ws, m);
+    }
+  } catch { /* sniff is advisory */ }
+}
+function sniffBackendJson(j) {
+  try {
+    if (!j || j.method !== 'event' || !j.params) return;
+    const ev = j.params, sid = ev.session_id, type = ev.type || '';
+    const m = connMeta.get(j.__ws); if (!m) return;
+    if (type === 'message.start' && sid && String(ev.role || '') === 'user' && !pending.has(sid)) {
+      pending.set(sid, { t0: Date.now(), count0: 0, title: '' });   // turn started elsewhere on this socket
+    }
+    if (type === 'message.complete' && sid) maybePushDone(sid, m.lastTitle || '');
+  } catch { /* advisory */ }
+}
+function sniffRpcResult(j) {
+  try {
+    if (!j || !j.result || typeof j.result !== 'object' || !j.result.session_id) return;
+    const m = connMeta.get(j.__ws);
+    if (m && j.result.info) m.lastTitle = titleFromResult(j.result);
+  } catch { /* advisory */ }
+}
+const pushPoll = setInterval(async () => {
+  if (!pending.size || !PUSH_ON) return;
+  if (!chatConns.size) { /* all clients gone: still resolve pendings via poll */ }
+  let sess;
+  try { sess = await ensureSession(); } catch { return; }
+  for (const [sid, p] of [...pending]) {
+    if (Date.now() - p.t0 > PENDING_MAX_AGE_MS) { pending.delete(sid); continue; }
+    try {
+      const r = await backendRequest('GET', `/api/sessions/${encodeURIComponent(sid)}`, null, sess.cookieHeader);
+      if (r.status !== 200) continue;
+      let row = {}; try { row = JSON.parse(r.body); } catch { continue; }
+      const title = row.title || p.title;
+      if ((row.message_count || 0) > (p.count0 || 0) && p.count0 > 0) { maybePushDone(sid, title); continue; }
+      if (p.count0 === 0) p.count0 = row.message_count || 0;
+      const la = rowTs(row);
+      if (la && Date.now() - la > 25e3 && la > p.t0 && Date.now() - p.t0 > 40e3) { maybePushDone(sid, title); }
+    } catch { /* retry next tick */ }
+  }
+}, 20e3);
+pushPoll.unref?.();
+function rowTs(row) {
+  const v = row.updated_at || row.last_active || row.last_message_at || 0;
+  if (typeof v === 'number') return v < 1e12 ? v * 1000 : v;
+  const t = Date.parse(v || ''); return Number.isNaN(t) ? 0 : t;
+}
+
 /* ---- geo-fence: Canadian IPs only (user order 11-14) --------------------
  * Public IPs must fall inside the CA-blob zone (ipdeny.com; baked into the
  * image, refreshed weekly). PRIVATE/MESH space is ALWAYS allowed — RFC1918,
@@ -500,6 +707,38 @@ const AUDIO_PATHS = new Set(['/api/audio/transcribe', '/api/audio/speak', '/api/
 const STT_URL = process.env.STT_URL || '';
 
 async function handleApi(req, res, u) {
+  if (u.pathname.startsWith('/api/push/')) {
+    const send = (code, obj) => json(res, code, obj);
+    if (u.pathname === '/api/push/key' && req.method === 'GET') return send(200, { key: process.env.VAPID_PUBLIC_KEY || '', enabled: PUSH_ON });
+    if (u.pathname === '/api/push/status' && req.method === 'GET') return send(200, { enabled: PUSH_ON, count: pushSubs.length });
+    if (u.pathname === '/api/push/subscribe' && req.method === 'POST') {
+      const b = await readBody(req, 16e3);
+      const endpoint = String((b && b.endpoint) || '');
+      const keys = (b && b.keys) || {};
+      if (!endpoint.startsWith('http') || !keys.p256dh || !keys.auth) return send(400, { error: 'invalid subscription' });
+      if (!PUSH_ON) return send(400, { error: 'push not configured' });
+      const sub = { endpoint, keys: { p256dh: String(keys.p256dh), auth: String(keys.auth) } };
+      const dup = pushSubs.findIndex((s) => s.endpoint === sub.endpoint);
+      if (dup >= 0) pushSubs[dup] = sub; else pushSubs.push(sub);
+      saveSubs();
+      console.log(`[push] subscribed (${pushSubs.length} total)`);
+      return send(200, { ok: true, count: pushSubs.length });
+    }
+    if (u.pathname === '/api/push/unsubscribe' && req.method === 'POST') {
+      const b = await readBody(req, 16e3);
+      const endpoint = String((b && b.endpoint) || '');
+      const before = pushSubs.length;
+      pushSubs = pushSubs.filter((s) => s.endpoint !== endpoint);
+      if (pushSubs.length !== before) saveSubs();
+      return send(200, { ok: true, count: pushSubs.length });
+    }
+    if (u.pathname === '/api/push/test' && req.method === 'POST') {
+      if (!PUSH_ON) return send(400, { error: 'push not configured' });
+      const r = await sendPush({ title: '🔔 Hermes test', body: 'Notifications are wired up', url: '/', tag: 'hermes-test' });
+      return send(200, r);
+    }
+    return send(404, { error: 'unknown push route' });
+  }
   if (u.pathname === '/api/health') {
     let s = ensureSession();
     let sess = null;
@@ -666,11 +905,19 @@ const wss = new WebSocketServer({ noServer: true });  // upgrade routed manually
 wss.on('connection', (browser) => {
   browser.isAlive = true;
   browser.on('pong', () => { browser.isAlive = true; });
+  chatConns.add(browser);
+  connMeta.set(browser, { viewSid: null, visible: true });
   let backend = null;
   let closed = false;
   let attempt = 0;
   let reconnectTimer = null;
   let queue = [];   // browser frames sent before backend is open
+
+  const parseSniff = (text) => {
+    if (text.length > 12000) return null;
+    if (text[0] !== '{') return null;
+    try { const j = JSON.parse(text); j.__ws = browser; return j; } catch { return null; }
+  };
 
   const send = (obj) => { if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify(obj)); };
 
@@ -694,6 +941,8 @@ wss.on('connection', (browser) => {
     backend.on('message', (buf) => {
       const text = buf.toString('utf8');
       if (!opened) opened = true;
+      const j = parseSniff(text);
+      if (j) { sniffBackendJson(j); sniffRpcResult(j); }
       // pass gateway frames through untouched
       if (browser.readyState === WebSocket.OPEN) browser.send(text);
     });
@@ -726,6 +975,11 @@ wss.on('connection', (browser) => {
 
   browser.on('message', (buf) => {
     const text = buf.toString('utf8');
+    const j = parseSniff(text);
+    if (j) {
+      if (j.method === 'hc.view') { sniffBrowserJson(j); return; }   // proxy-internal control frame
+      sniffBrowserJson(j);
+    }
     if (backend && backend.readyState === WebSocket.OPEN) backend.send(text);
     else if (!closed) {
       queue.push(text);
@@ -734,6 +988,7 @@ wss.on('connection', (browser) => {
   });
   browser.on('close', () => {
     closed = true;
+    chatConns.delete(browser);
     clearTimeout(reconnectTimer);
     if (backend) { try { backend.close(); } catch (_) {} }
   });

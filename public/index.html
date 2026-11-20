@@ -24,6 +24,7 @@
   --mono:ui-monospace,'JetBrains Mono','Cascadia Code',Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}   /* inline display must never override the hidden attribute */
 html,body{height:100%}
 body{margin:0;background:
   radial-gradient(1100px 500px at 85% -10%, rgba(122,162,255,.07), transparent 60%),
@@ -68,6 +69,7 @@ aside{background:var(--side);border-right:1px solid var(--border);display:flex;f
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;display:inline-block;box-shadow:0 0 6px var(--ok)}
 .badge{border:1px solid var(--border);border-radius:999px;padding:0 6px;font-size:9.5px;color:var(--muted)}
 .badge.lan{color:var(--accent);border-color:rgba(122,162,255,.4)}
+.badge.branch{color:var(--accent);border-color:rgba(96,165,250,.35);background:rgba(96,165,250,.10)}
 .sidefoot{border-top:1px solid var(--border);padding:8px 14px;color:var(--faint);font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .statusdot{display:inline-flex;align-items:center;gap:6px}
 .statusdot i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
@@ -227,9 +229,10 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
 .sub button{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:7px;padding:2px 8px;flex:none}
 .sub button:hover{color:var(--err);border-color:var(--err)}
 .sub .body{padding:6px 11px 9px;border-top:1px solid var(--border);font:11.6px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:180px;overflow-y:auto}
-.modelpick{position:relative;flex:none}
+.modelpick{position:relative;flex:0 1 auto;min-width:0;max-width:min(44vw,190px)}
 .modelpick select{appearance:none;background:var(--panel);border:1px solid var(--border);color:var(--accent);
-  font-size:12px;border-radius:9px;padding:6px 26px 6px 10px;outline:none;cursor:pointer;max-width:190px}
+  max-width:100%;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
+  font-size:12px;border-radius:9px;padding:6px 26px 6px 10px;outline:none;cursor:pointer}
 .modelpick select:focus{border-color:var(--accent2)}
 .modelpick::after{content:'▾';position:absolute;right:9px;top:6.5px;color:var(--muted);pointer-events:none;font-size:11px}
 .caret{display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:-2px;border-radius:2px;animation:blink 1s steps(2) infinite}
@@ -267,8 +270,15 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   opacity:0;pointer-events:none;transition:opacity .2s}
 @media (max-width:780px),(pointer:coarse) and (max-width:900px){
   html,body{height:100%;height:100dvh}
+  html{overflow-x:clip}                  /* nothing may ever widen the layout viewport */
   body{grid-template-columns:1fr}
   .menubtn{display:grid;place-items:center}
+  /* the topbar carries up to 8 controls on a phone; let it wrap instead of
+     widening the page (a wide topbar = mobile browser pans past the app) */
+  .topbar{gap:6px;padding:8px 8px;flex-wrap:wrap;row-gap:6px}
+  .iconbtn{padding:6px 7px}
+  .iconbtn .btxt{display:none}
+  .modelpick{max-width:150px}
   aside{position:fixed;top:0;bottom:0;left:0;width:min(320px,87vw);z-index:5;
     transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}
   body.nav aside{transform:none;box-shadow:24px 0 60px rgba(0,0,0,.5)}
@@ -329,6 +339,22 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
     <button class="iconbtn" id="btnSpeak" title="Auto-speak replies">🔊</button>
     <button class="iconbtn" id="btnVoice" title="Voice settings" style="display:none">🎛️</button>
+    <button class="iconbtn" id="btnBell" title="Reply-ready notifications">🔔</button>
+    <button class="iconbtn" id="btnInstall" title="Install Hermes as an app" style="display:none">📲</button>
+    <div id="bellPop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:240px;max-width:320px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
+      <div style="font-size:12px;opacity:.7;margin-bottom:6px">🔔 Notify me when a reply finishes (phone away)</div>
+      <div id="bellStatus" style="font-size:12px;opacity:.8;margin-bottom:8px">checking…</div>
+      <div style="display:flex;gap:8px">
+        <button class="iconbtn" id="bellEnable" style="flex:1">enable</button>
+        <button class="iconbtn" id="bellTest" style="flex:1">test</button>
+        <button class="iconbtn" id="bellClose" style="flex:1">close</button>
+      </div>
+      <div id="bellIos" hidden style="font-size:12px;opacity:.8;margin-top:8px">On iPhone tap <b>Share ⬆︎ → Add to Home Screen</b> first — iOS only allows notifications for installed apps.</div>
+    </div>
+    <div id="iosBanner" hidden style="position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:65;display:flex;align-items:center;gap:10px;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:12px;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.5);font-size:13px">
+      <span style="flex:1">📲 Install this app: tap <b>Share ⬆︎</b> → <b>Add to Home Screen</b> — full-screen, and iOS allows notifications.</span>
+      <button class="iconbtn" id="iosBannerX" aria-label="dismiss">✕</button>
+    </div>
     <div id="voicePop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:200px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
       <div style="font-size:12px;opacity:.7;margin-bottom:6px">Voice (text→speech)</div>
       <select id="voiceSel" style="width:100%;background:var(--bg,#111);color:inherit;border:1px solid var(--border,#333);border-radius:6px;padding:4px"></select>
@@ -340,7 +366,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         <button class="iconbtn" id="voiceClose" style="flex:1">close</button>
       </div>
     </div>
-    <button class="iconbtn" id="btnRename" style="display:none" title="Rename">✎ rename</button>
+    <button class="iconbtn" id="btnRename" style="display:none" title="Rename">✎<span class="btxt">&nbsp;rename</span></button>
     <button class="iconbtn" id="btnPin" style="display:none" title="Pin / unpin">📌</button>
     <button class="iconbtn danger" id="btnDel" style="display:none" title="Delete session">🗑</button>
   </div>
@@ -419,6 +445,7 @@ const S = {
   mySids: new Set(),                   // runtime session ids live on THIS ws
   myKeys: new Set(),                   // stored keys opened on THIS ws
   streaming: false, liveMsg: null, viewGen: 0,
+  branchMeta: new Map(), parentTitles: new Map(),   // branch display caches: row id -> parent id / parent id -> title
   wsGen: 0,
   leaseFork: null,                     // {key,sid,text,at}: lease refusal armed an auto-fork
   subs: new Map(),                     // subagent_id -> row {goal,status,model,tools,lastTool,depth}
@@ -523,7 +550,7 @@ function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   S.ws = ws; S.wsGen++; const gen = S.wsGen;
-  ws.onopen = () => { /* wait for gateway.ready / proxy_event */ };
+  ws.onopen = () => { reportView(); /* wait for gateway.ready / proxy_event */ };
   ws.onmessage = (ev) => { try { handleFrame(JSON.parse(ev.data), gen); } catch (e) { console.warn(e); } };
   ws.onclose = () => {
     if (gen !== S.wsGen) return;
@@ -567,7 +594,9 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
-    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); return;
+    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard();
+    rehydrateActive();   // reconnect after tab-away: runtime may have been evicted (11-15)
+    return;
   }
   if (type === 'sessions.changed') { loadSessions(); return; }
   const sid = ev.session_id;
@@ -849,20 +878,36 @@ function setSelectModel(pick, actual) {
 function applySessionInfo(info) {
   if (!info || !S.active) return;
   const m = info.model; if (!m) return;
-  S.active.model = m;
   const pick = matchModel(m);
+  // A session WE just minted can report the gateway default (Maple) via
+  // session.info AFTER the send-guard already applied the user's pick — a
+  // stale default, not user intent. Keep the pick and re-apply it once. (11-15)
+  if (S.freshSid === S.active.sid && S.pickModel && pick && pick !== S.pickModel) {
+    if (S.active._remint !== S.active.sid) {
+      S.active._remint = S.active.sid;
+      setSelectModel(S.pickModel, S.pickModel);
+      setModel(S.pickModel).catch(() => {});
+    }
+    return;
+  }
+  S.active.model = m;
   setSelectModel(pick, m);
   if (!pick) return;                    // disallowed model: switched at send time
-  $('modelTag').textContent = pick === 'qwen3.8-27b-local' ? 'qwen3.8-27b (local)' : 'glm-5.3-flash';
+  S.pickModel = pick;                   // remembered choice follows the session we're looking at
+  const TAGS = { 'qwen3.8-27b-local': 'qwen3.8-27b (local)', 'z-ai/glm-5.3-flash': 'glm-5.3-flash',
+                 'qwen4-max-preview': 'qwen4-max-preview', 'deepseek-v4.1-flash-1017': 'deepseek-v4.1-flash-1017' };
+  $('modelTag').textContent = TAGS[pick] || pick;
 }
 async function setModel(pick) {
-  if (!S.active?.sid) { $('modelSel').value = matchModel($('modelSel').value) ? pick : 'qwen3.8-27b-local'; return; }
+  if (!MODELS[pick]) return;            // '__other' placeholder is not a model
+  if (!S.active?.sid) { S.pickModel = pick; $('modelSel').value = pick; return; }
   try {
     let r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid });
     if (r?.confirm_required && !confirm(r.confirm_message || 'Switch model?')) return;
     if (r?.confirm_required) r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid, confirm_expensive_model: true });
-    if (r?.value) { S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
-    $('topMeta').textContent += ' · model → ' + (pick === 'qwen3.8-27b-local' ? 'local qwen3.8-27b-local' : 'glm-5.3-flash');
+    if (r?.value) { S.pickModel = pick; S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
+    const suffix = ' · model → ' + pick;
+    if (!$('topMeta').textContent.endsWith(suffix)) $('topMeta').textContent += suffix;
   } catch (e) { alert('model switch failed: ' + e.message); }
 }
 
@@ -1995,32 +2040,39 @@ $('archBtn').onclick = () => {
   S.showArch = !S.showArch;
   $('archBtn').classList.toggle('on', S.showArch);
   $('archBtn').title = S.showArch ? 'Back to active chats' : 'Show archived chats (they are hidden from the list)';
+  if ($('q').value) { $('q').value = ''; S.searchRes = null; }   // toggling archives exits search
   S.sessAll = []; S.sessDone = false;
   $('sesslist').scrollTop = 0;
   loadSessions();
 };
 refreshArchCount();
-async function loadSessions() {           // refresh; keeps however many pages are already loaded
-  if (S.sessLoading) return;
-  S.sessLoading = true;
+let _sessReq = 0;
+async function loadSessions(forced) {    // refresh; keeps however many pages are already loaded
+  if (S.sessLoading && !forced) return;
+  const my = ++_sessReq;                  // last-writer-wins GUARD: a response from a fetch that
+  S.sessLoading = true;                   // started BEFORE a delete must never resurrect its row
   try {
     const want = Math.max(SESS_PAGE, S.sessAll.length);
     const d = await fetchSessPage(0, Math.min(want, 500));
+    if (my !== _sessReq) return;          // a newer fetch already owns the list — this one is stale
     S.sessAll = d.sessions || [];
     S.sessDone = !d.has_more;
     S.sessions = S.sessAll;
     renderSessions();
   } catch (e) {
+    if (my !== _sessReq) return;
     setStatus('err', 'session list failed');
     if (/Unauthorized|401/.test(String(e))) $('banner').classList.add('show'), $('bannerTxt').textContent = 'Backend sign-in required';
-  } finally { S.sessLoading = false; }
+  } finally { if (my === _sessReq) S.sessLoading = false; }
 }
 async function loadMoreSessions() {
   if (S.sessLoading || S.sessDone) return;
+  const my = _sessReq;                    // a full refresh started while we paged → this page is stale
   S.sessLoading = true;
   renderSessFooter('loading older…');
   try {
     const d = await fetchSessPage(S.sessAll.length, SESS_PAGE);
+    if (my !== _sessReq) { renderSessions(); return; }
     const have = new Set(S.sessAll.map(s => s.id));
     for (const s of (d.sessions || [])) if (!have.has(s.id)) S.sessAll.push(s);
     S.sessDone = !d.has_more || !(d.sessions || []).length;
@@ -2037,7 +2089,42 @@ function renderSessFooter(txt) {
   el.onclick = loadMoreSessions;
   box.appendChild(el);
 }
+/* Branch display helpers — resolve true parentage for branch rows. Search rows
+ * carry parent_session_id (also set on subagents and /new-reset children, which
+ * are NOT branches), so a true branch is confirmed via the full row's parsed
+ * model_config._branched_from; results cache per row id (null = checked, not a
+ * branch). Parent titles resolve cache -> loaded list -> full row -> fallback.
+ * Neither helper touches the DOM. */
+async function branchParentOf(r) {
+  const id = r.session_id || r.id;
+  if ('_branched_from' in r) return r._branched_from || null;   // list row: ground truth, no fetch
+  if (!r.parent_session_id) return null;                        // can never be a branch
+  if (S.branchMeta.has(id)) return S.branchMeta.get(id);
+  try {
+    const d = await api('/api/session?id=' + encodeURIComponent(id));
+    let mc = {}; try { mc = JSON.parse(d.model_config || '{}'); } catch {}
+    const pid = mc._branched_from || null;
+    S.branchMeta.set(id, pid);
+    return pid;
+  } catch { S.branchMeta.set(id, null); return null; }          // never throw to callers
+}
+async function parentTitleOf(pid) {
+  if (S.parentTitles.has(pid)) return S.parentTitles.get(pid);
+  const hit = (S.sessAll || []).find(x => x.id === pid) || (S.sessions || []).find(x => x.id === pid);
+  if (hit && hit.title) { S.parentTitles.set(pid, hit.title); return hit.title; }
+  try {
+    const d = await api('/api/session?id=' + encodeURIComponent(pid));
+    if (d && d.title) { S.parentTitles.set(pid, d.title); return d.title; }
+  } catch {}
+  return 'another chat';   // fallback never cached — a later list refresh may know the title
+}
 function renderSessions() {
+  // Search results are on screen: background refreshes (sessions.changed,
+  // sessionsDirty from stream events, the 25s backstop, rename/pin resyncs)
+  // must NOT stomp them with the unfiltered list (11-15 regression: search
+  // worked for ~1s, then the first sessionsDirty repaint replaced it).
+  if ($('q').value.trim()) { if (S.searchRes) renderSearch(S.searchRes); return; }
+  const gen = S.viewGen;                    // view guard for the async "branch of …" upgrades
   const box = $('sesslist'); box.innerHTML = '';
   let lastDay = '', inPinned = true;
   for (const s of S.sessions) {
@@ -2055,11 +2142,23 @@ function renderSessions() {
     const b = document.createElement('button'); b.className = 'srow' + (S.active?.key === s.id ? ' on' : '');
     const srcBadge = (s.source && s.source !== 'desktop' && s.source !== 'tui') ? `<span class="badge">${esc(s.source)}</span>` : '';
     const lanTag = S.myKeys.has(s.id) ? '<span class="badge lan">here</span>' : '';
+    // True branches only: list rows carry _branched_from on real forks. NEVER
+    // treat parent_session_id alone as a branch here (subagents / /new-reset
+    // children carry it too).
+    const pid = s._branched_from || null;
+    const branchBadge = pid ? '<span class="badge branch">⑂ branch</span>' : '';
+    const preview = pid ? esc(('branch of ' + (S.parentTitles.get(pid) || '…')).slice(0, 70))
+                        : esc((s.preview || '').slice(0, 70));
+    b.dataset.sid = s.id;
     b.innerHTML = `<div class="t">${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>
-      <div class="p">${esc((s.preview || '').slice(0, 70))}</div>
-      <div class="m">${s.is_active ? '<span class="dot"></span>' : ''}<span>${timeAgo(s.last_active || s.started_at || 0)}</span><span>${s.message_count || 0} msg</span>${srcBadge}${lanTag}</div>`;
+      <div class="p">${preview}</div>
+      <div class="m">${s.is_active ? '<span class="dot"></span>' : ''}<span>${timeAgo(s.last_active || s.started_at || 0)}</span><span>${s.message_count || 0} msg</span>${srcBadge}${lanTag}${branchBadge}</div>`;
     b.onclick = () => openSession(s);
     box.appendChild(b);
+    if (pid) parentTitleOf(pid).then(t => {
+      const n = box.querySelector('.srow[data-sid="' + CSS.escape(s.id) + '"]');
+      if (n && n.isConnected && gen === S.viewGen) n.querySelector('.p').textContent = ('branch of ' + t).slice(0, 70);
+    });
   }
   if (!S.sessions.length) box.innerHTML = `<div class="day" style="padding:20px 8px">${S.showArch ? 'no archived chats' : 'no sessions yet'}</div>`;
   else if (!S.sessDone) renderSessFooter('load older sessions ↓');
@@ -2080,7 +2179,7 @@ async function openSession(row) {
   setTopTitle(row.title || 'Untitled');
   $('topMeta').textContent = `${row.message_count || 0} messages · source ${row.source || '?'} · ${timeAgo(row.last_active || 0)}`;
   $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
-  $('btnPin').textContent = row.pinned ? '📌 pinned' : '📌';
+  $('btnPin').innerHTML = row.pinned ? '📌<span class="btxt">&nbsp;pinned</span>' : '📌';
   renderSessions();
   stream.innerHTML = '<div style="text-align:center;color:var(--faint);padding:30px">loading…</div>';
   try {
@@ -2090,6 +2189,7 @@ async function openSession(row) {
     S.mySids.add(r.session_id); S.myKeys.add(row.id);
     S.subs.clear(); S.failedSubs = []; renderTray();
     if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    reportView();
     applyThinking(r.session_id); loadSubagents();
     const d = await api(`/api/session-messages?id=${encodeURIComponent(row.id)}&limit=500&order=oldest&inline_images=false`);
     if (gen !== S.viewGen) return;
@@ -2174,10 +2274,16 @@ async function newSession() {
     const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
     S.active = { sid: r.session_id, key: r.stored_session_id, title: null };
     S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
     S.subs.clear(); S.failedSubs = []; renderTray();
     if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    reportView();
     applyThinking(r.session_id);
     setTopTitle('New session'); $('topMeta').textContent = 'fresh session · ' + short(r.info?.model);
+    // keep the user's chosen model across "new session" (11-15): the create
+    // response reports the gateway default; re-apply the remembered pick AFTER
+    // the meta line so the fresh-session caption shows the model it REALLY runs.
+    if (S.pickModel && S.pickModel !== matchModel(r.info?.model)) { try { await setModel(S.pickModel); } catch {} }
     $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
     stream.innerHTML = ''; renderEmpty();
     renderSessions(); $('input').focus();
@@ -2190,6 +2296,36 @@ async function newSession() {
  * it — the user's message never dies. Everywhere else it's a ⚠ bubble with a
  * manual ⑂ Fork button. */
 const leaseRe = /another hermes window|in use by the desktop|session is in use|turn lease|open in another (?:hermes )?(?:window|app)/i;
+/* Idle-runtime rehydration (11-15): the gateway can drop a session's RUNTIME
+ * while the tab is away (idle eviction / gateway restart) — the STORED key
+ * survives, and session.resume re-creates the runtime (that is what every
+ * openSession does). Without this, returning to a long-lived tab and sending
+ * hit "Session not found". Re-hydrate silently on return/reconnect, and
+ * auto-recover a failed send once instead of surfacing the error. */
+const nfRe = /session not found|no session found|not_found|unknown session/i;
+async function rehydrateActive(force) {
+  if (!S.active?.key || !S.wsReady) return null;
+  if (S.streaming && !force) return S.active.sid;   // events flowing = runtime alive; never disturb a live turn
+  const gen = S.viewGen;
+  try {
+    const r = await rpc('session.resume', { session_id: S.active.key, defer_history: true, omit_messages: true, close_on_disconnect: false });
+    if (gen !== S.viewGen) return null;             // user switched chats mid-resume
+    if (r.session_id && r.session_id !== S.active.sid) {
+      S.mySids.add(r.session_id);
+      S.active.sid = r.session_id;
+    }
+    return S.active.sid;
+  } catch { return null; }
+}
+async function submitRehydrating(text, titlePreview) {
+  try {
+    return await rpc('prompt.submit', { session_id: S.active.sid, text, title_preview: titlePreview });
+  } catch (e) {
+    if (!nfRe.test(String(e?.message || e)) || !S.active?.key) throw e;
+    await rehydrateActive(true);                    // runtime was evicted: re-create, retry ONCE
+    return await rpc('prompt.submit', { session_id: S.active.sid, text, title_preview: titlePreview });
+  }
+}
 function leaseBubble(msgText, opts) {
   const lease = leaseRe.test(msgText || '');
   // auto-fork path: armed by send(); the settle step performs the fork
@@ -2235,6 +2371,9 @@ async function settleLeaseFork() {
   }
   const parentTitle = S.active.title || $('topTitle').textContent;
   S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+  // persist the branch title: the stored row can keep a NULL title (shows as
+  // preview-text/Untitled in list + search). Fenced PATCH; failure is harmless.
+  if (!(r.info && r.info.title) && r.stored_session_id) { try { await sessionFetch(r.stored_session_id, 'PATCH', { title: (parentTitle || 'branch') + ' (branch)' }); } catch {} }
   S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
   S.subs.clear(); S.failedSubs = []; renderTray();
   if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
@@ -2266,6 +2405,7 @@ async function settleLeaseFork() {
       } catch {}
     }
     await rpc('prompt.submit', { session_id: S.active.sid, text: forkText, title_preview: f.text.slice(0, 60) });
+    S.freshSid = null;
   } catch (e) {
     finishStream(false);
     const eb = document.createElement('div'); eb.className = 'msg sys';
@@ -2280,9 +2420,14 @@ async function forkCurrent(btn) {
     const r = await rpc('session.branch_stored', { parent_session_id: parent, source: 'web' });
     const parentTitle = S.active.title || $('topTitle').textContent;
     S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+    // persist the branch title: the stored row can keep a NULL title (shows as
+    // preview-text/Untitled in list + search). Fenced PATCH; failure is harmless.
+    if (!(r.info && r.info.title) && r.stored_session_id) { try { await sessionFetch(r.stored_session_id, 'PATCH', { title: (parentTitle || 'branch') + ' (branch)' }); } catch {} }
     S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
     S.subs.clear(); S.failedSubs = []; renderTray();
     if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    reportView();
     applyThinking(r.session_id);
     setTopTitle(S.active.title);
     $('topMeta').textContent = 'forked copy · ' + short(r.info?.model);
@@ -2307,16 +2452,24 @@ async function send() {
       S.active = S.active || {};
       S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
       S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
-      if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
+    S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
+      // NOTE: deliberately NOT calling applySessionInfo here — a minted session's
+      // model is the gateway default, not user intent; applying it clobbered the
+      // remembered pick BEFORE the guard below (11-15 bug: pick qwen4 → send →
+      // picker snapped back to Maple and the session ran Maple).
+      if (r.info?.model) S.active.model = r.info.model;
+    reportView();
       applyThinking(r.session_id);
       $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
       loadSessions();
     } catch (e) { alert('gateway: ' + e.message); return; }
   }
-  // allow-list guard: the two picks are the only models LAN sessions may run.
-  // Compare the ACTUAL id, not the pick — a session left on legacy bare
-  // `qwen3.8-27b` gets upgraded to the alias on send (bare id is OpenRouter-shadowable).
-  const want = $('modelSel').value === 'z-ai/glm-5.3-flash' ? 'z-ai/glm-5.3-flash' : 'qwen3.8-27b-local';
+  // allow-list guard: the four picks are the only models LAN sessions may run.
+  // The user's remembered pick (S.pickModel) survives session minting — the
+  // session.info from session.create would otherwise snap the picker back to
+  // the gateway default (Maple) and the send would run the wrong model (11-15).
+  const want = MODELS[S.pickModel] ? S.pickModel
+             : MODELS[$('modelSel').value] ? $('modelSel').value : 'qwen3.8-27b-local';
   const cur = String(S.active?.model || '').toLowerCase();
   if (cur !== want.toLowerCase()) { try { await setModel(want); } catch {} }
   // queued attachments: ensure THIS sid's gateway queue holds them, then send
@@ -2340,7 +2493,8 @@ async function send() {
   stream.appendChild(node); scrollDown();
   $('turnHint').textContent = 'starting…';
   try {
-    const res = await rpc('prompt.submit', { session_id: S.active.sid, text: sendText, title_preview: (text || sendText).slice(0, 60) });
+    const res = await submitRehydrating(sendText, (text || sendText).slice(0, 60));
+    S.freshSid = null;                  // first real turn: session.info is now ground truth
     if (window.CALL) CALL.row = res?.user_row_id ?? null;   // turn stamp for callFeed/callTurnDone
     S.sentAttachments = []; renderAttachments();   // consumed by the turn: chips fade out
     // Mid-turn sends don't block: the gateway applies display.busy_input_mode
@@ -2457,6 +2611,7 @@ async function ensureSidForAttach() {
     S.active = S.active || {};
     S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
     S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
+    S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
     $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
     return true;
   } catch (e) { alert('gateway: ' + e.message); return false; }
@@ -2560,21 +2715,40 @@ $('btnPin').onclick = () => {
 };
 $('btnDel').onclick = async () => {
   if (!confirm('Delete this session for good (also disappears from the desktop)?')) return;
-  sessionFetch(S.active.key, 'DELETE').then(() => {
+  const key = S.active?.key, sid = S.active?.sid;
+  // A chat still LIVE on a socket holds its own delete lease: close our runtime
+  // copy first (best effort) so deleting the chat you are sitting in works.
+  if (sid) { try { await rpc('session.close', { session_id: sid }); } catch {} }
+  let res;
+  try { res = await sessionFetch(key, 'DELETE'); }
+  catch (e) { leaseBubble('delete failed: ' + e.message); return; }
+  if (res.ok) {
+    // The row must NOT survive any in-flight list refresh: purge every cache we own.
+    S.sessAll = (S.sessAll || []).filter(s => s.id !== key);
+    S.sessions = S.sessAll; S.myKeys.delete(key);
+    renderSessions();
     S.active = null; setTopTitle('New session'); $('topMeta').textContent = '';
     $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = 'none';
-    renderEmpty(); loadSessions();
-  });
+    renderEmpty(); loadSessions(true);
+  } else {
+    const j = await res.json().catch(() => ({}));
+    const d = String(j.detail || res.status);
+    leaseBubble(/session_busy/.test(d)
+      ? 'could not delete: that chat is still open somewhere (another tab or phone counts) — close it there and delete again'
+      : 'delete failed: ' + d);
+    loadSessions(true);                     // never leave a half-deleted view: resync the truth
+  }
 };
 let qTimer = null;
 $('q').addEventListener('input', () => {
   clearTimeout(qTimer);
   qTimer = setTimeout(async () => {
     const q = $('q').value.trim();
-    if (!q) { loadSessions(); return; }
+    if (!q) { S.searchRes = null; loadSessions(); return; }
     try {
       const d = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=30');
-      renderSearch(d.results || []);
+      S.searchRes = d.results || [];     // remembered so background renders keep the results
+      renderSearch(S.searchRes);
     } catch {}
   }, 350);
 });
@@ -2585,10 +2759,26 @@ function renderSearch(results) {
     const id = r.session_id || r.id; if (!id || seen.has(id)) continue; seen.add(id);
     const b = document.createElement('button'); b.className = 'srow';
     const snip = String(r.snippet || '').replace(/>>>/g, '').replace(/<<</g, '').slice(0, 90);
+    b.dataset.sid = id;
     b.innerHTML = `<div class="t">${esc((r.title || id).slice(0, 44))}</div><div class="p">${esc(snip)}</div>
       <div class="m"><span>${timeAgo(rowTs(r))}</span><span class="badge">${esc(r.source||'?')}</span></div>`;
-    b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r) });
+    b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r), parent_session_id: r.parent_session_id });
     box.appendChild(b);
+    // Search rows carry parent_session_id (subagents/resets do too): upgrade
+    // only true branches, confirmed via model_config. No viewGen guard needed
+    // beyond isConnected — a search repaint replaces these nodes wholesale.
+    if (r.parent_session_id) {
+      branchParentOf(r).then(async pid => {
+        if (!pid) return;
+        const n = box.querySelector('.srow[data-sid="' + CSS.escape(id) + '"]');
+        if (!n || !n.isConnected) return;
+        const m = n.querySelector('.m');
+        if (m && !m.querySelector('.badge.branch')) m.insertAdjacentHTML('beforeend', '<span class="badge branch">⑂ branch</span>');
+        const t = await parentTitleOf(pid);
+        const n2 = box.querySelector('.srow[data-sid="' + CSS.escape(id) + '"]');
+        if (n2 && n2.isConnected) n2.querySelector('.p').textContent = ('branch of ' + t).slice(0, 70);
+      });
+    }
   }
   if (!seen.size) box.innerHTML = '<div class="day" style="padding:20px 8px">no matches</div>';
 }
@@ -2649,7 +2839,9 @@ function resumeRefresh() {
   checkBuild(true);
   if (!S.ws || S.ws.readyState !== 1) {
     S.wsGen++;               // invalidate any pending reconnect timer
-    connectWS();             // gateway.ready on the new socket reloads sessions
+    connectWS();             // gateway.ready on the new socket reloads sessions + rehydrates
+  } else {
+    rehydrateActive();       // WS survived the tab-away; the runtime may not have (11-15)
   }
   loadSessions();
 }
@@ -2659,16 +2851,125 @@ window.addEventListener('pageshow', (e) => { if (e.persisted) resumeRefresh(); }
  * network-direct) + one-time install hint. Installed home-screen mode is how
  * phone calls survive backgrounding on iOS. */
 if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+/* ================= PWA: install + notifications (mirrors tapo PWA 11-15) ====
+ * Install: Android gets a real 📲 button wired to beforeinstallprompt; iOS has
+ * no such event, so a dismissible "Share → Add to Home Screen" banner. SW
+ * registration is harmless over plain http (secure-context rejects it quietly).
+ * Notifications: server sends web-push when a reply finishes while this
+ * window is NOT watching that session (phone locked). hc.view frames tell the
+ * proxy which session this window has on screen and whether it is visible. */
+const pwaStandalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+if (pwaStandalone) document.body.classList.add('pwa-standalone');
+let __bip = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
-  window.__hcBip = e;
+  __bip = e; window.__hcBip = e;
+  const b = $('btnInstall'); if (b) b.style.display = '';
   try {
     if (!localStorage.getItem('hc_install_hint')) {
       localStorage.setItem('hc_install_hint', '1');
-      setTimeout(() => { try { toast('Tip: add Hermes to your home screen — calls then survive tab-switching on phones'); } catch (_) {} }, 6000);
+      setTimeout(() => { try { toast('Tip: tap 📲 to install Hermes as an app — calls then survive tab-switching on phones'); } catch (_) {} }, 6000);
     }
   } catch (_) {}
 });
+window.addEventListener('appinstalled', () => {
+  __bip = null;
+  const b = $('btnInstall'); if (b) b.style.display = 'none';
+  const ib = $('iosBanner'); if (ib) ib.hidden = true;
+  try { localStorage.setItem('hc_ios_dismiss', '1'); } catch (_) {}
+  toast('Installed — launch Hermes from your home screen 🎉');
+});
+if ($('btnInstall')) $('btnInstall').onclick = async () => {
+  if (!__bip) return;
+  try { __bip.prompt(); await __bip.userChoice; } catch (_) {}
+  __bip = null; $('btnInstall').style.display = 'none';
+};
+(function iosHint() {
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let dismissed = false; try { dismissed = !!localStorage.getItem('hc_ios_dismiss'); } catch (_) {}
+  if (isIos && !pwaStandalone && !dismissed) $('iosBanner').hidden = false;
+})();
+if ($('iosBannerX')) $('iosBannerX').onclick = () => { $('iosBanner').hidden = true; try { localStorage.setItem('hc_ios_dismiss', '1'); } catch (_) {} };
+
+/* view reporting for the proxy's push decision */
+function reportView() {
+  try {
+    if (S.ws && S.ws.readyState === 1) {
+      S.ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'hc.view', params: { session_id: (S.active && S.active.sid) || null, visible: !document.hidden } }));
+    }
+  } catch (_) {}
+}
+document.addEventListener('visibilitychange', reportView);
+
+/* notifications manager */
+const b64u = (s) => { const bin = atob(String(s).replace(/-/g, '+').replace(/_/g, '/')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+async function apiPost(path, obj) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj || {}) });
+  let j = {}; try { j = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+let pushMeta = { enabled: false, count: 0 };
+async function bellStatus() {
+  const el = $('bellStatus');
+  try { pushMeta = await api('/api/push/status'); } catch (_) { el.textContent = 'server unreachable'; return; }
+  const perm = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
+  let sub = false;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && await reg.pushManager.getSubscription()) sub = true;
+    }
+  } catch (_) {}
+  el.textContent = `server ${pushMeta.enabled ? 'ready' : 'not configured'} · ${pushMeta.count || 0} device(s) · permission ${perm}${sub ? ' · this device ON' : ''}`;
+  $('bellEnable').textContent = sub ? 'disable' : 'enable';
+  $('bellEnable').dataset.sub = sub ? '1' : '';
+}
+if ($('btnBell')) $('btnBell').onclick = () => { const p = $('bellPop'); p.hidden = !p.hidden; if (!p.hidden) bellStatus(); };
+if ($('bellClose')) $('bellClose').onclick = () => { $('bellPop').hidden = true; };
+if ($('bellEnable')) $('bellEnable').onclick = async () => {
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIos && !pwaStandalone) { $('bellIos').hidden = false; return; }
+  try {
+    if (!('serviceWorker' in navigator) || typeof Notification === 'undefined') { toast('This browser has no push support'); return; }
+    const reg = await navigator.serviceWorker.getRegistration() || await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      try { await existing.unsubscribe(); } catch (_) {}
+      try { await apiPost('/api/push/unsubscribe', { endpoint: existing.endpoint }); } catch (_) {}
+      toast('Notifications off for this device'); bellStatus(); return;
+    }
+    if (!pushMeta.enabled) { toast('Push not configured on the server (VAPID keys)'); return; }
+    if (Notification.permission === 'denied') { toast('Browser blocked notifications — re-allow in site settings'); return; }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return;
+    const { key } = await api('/api/push/key');
+    if (!key) { toast('No VAPID key from server'); return; }
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    await apiPost('/api/push/subscribe', { endpoint: sub.endpoint, keys: sub.toJSON().keys, ua: navigator.userAgent.slice(0, 80) });
+    toast('🔔 Notifications on for this device');
+    bellStatus();
+  } catch (e) { toast('Notifications: ' + (e && e.message || e)); }
+};
+if ($('bellTest')) $('bellTest').onclick = async () => {
+  try { const r = await apiPost('/api/push/test'); toast(`test → ${r.sent ?? 0} sent, ${r.failed ?? 0} failed`); bellStatus(); }
+  catch (e) { toast('test failed: ' + (e && e.message || e)); }
+};
+
+/* deep link: /?session=<id> from a notification click (and ?call=1 shortcut) */
+(function deeplinkSession() {
+  const q = new URLSearchParams(location.search);
+  const target = q.get('session');
+  if (!target) return;
+  history.replaceState(null, '', location.pathname);
+  let tries = 0;
+  const t = setInterval(() => {
+    tries++;
+    const row = (S.sessAll || []).find((x) => x.id === target);
+    if (row) { clearInterval(t); try { openSession(row); } catch (_) {} }
+    else if (tries > 40) { clearInterval(t); toast('Session not in the loaded list — search for it'); }
+  }, 250);
+})();
 </script>
 </body>
 </html>
