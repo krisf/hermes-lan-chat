@@ -596,7 +596,7 @@ function handleEvent(ev) {
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
     paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard();
-    rehydrateActive();   // reconnect after tab-away: runtime may have been evicted (11-15)
+    rehydrateActive(true);   // FORCE (11-21): the old socket's live-turn subscription died with it — a streaming turn must reattach too, or its events never arrive again (the reload-to-fix stall)
     return;
   }
   if (type === 'sessions.changed') { loadSessions(); return; }
@@ -622,6 +622,7 @@ function handleEvent(ev) {
     return;
   }
 
+  lastActiveEvt = Date.now();   // stall-watchdog clock (11-21): any active-session event proves the subscription is alive
   if (type === 'message.start') { startAssistant(); }
   else if (type === 'message.delta') { appendDelta(ev.payload?.text ?? '', ev.payload?.user_row_id); }
   else if (type === 'message.complete') {
@@ -2198,6 +2199,11 @@ async function openSession(row) {
     replayReset(); for (const m of (d.messages || [])) replayMessage(m);
     if (!(d.messages||[]).length) renderEmpty();
     scrollDown();
+    // Attach mid-turn (11-21): resume said 'working' — show the running state
+    // (caret bubble + thinking hint + stop) instead of a dead-looking idle
+    // pane until the next delta happens to arrive. Later deltas append here;
+    // message.complete carries the full text and replaces the placeholder.
+    if ((r.status === 'working' || r.status === 'spawning') && gen === S.viewGen) startAssistant();
   } catch (e) {
     stream.innerHTML = '';
     S.leaseFork = null;                   // switching chats; drop any armed auto-fork
@@ -2304,6 +2310,22 @@ const leaseRe = /another hermes window|in use by the desktop|session is in use|t
  * hit "Session not found". Re-hydrate silently on return/reconnect, and
  * auto-recover a failed send once instead of surfacing the error. */
 const nfRe = /session not found|no session found|not_found|unknown session/i;
+/* Stall watchdog (11-21): a live turn whose events stop arriving (backend
+ * socket blip, missed complete, runtime swap) freezes the UI at "thinking…"
+ * forever — rehydrateActive refuses to disturb a streaming turn, so nothing
+ * self-heals short of a page reload. Any active-session event resets the
+ * clock; 60 s of silence while streaming forces a reattach (idempotent:
+ * working → keep the live UI, finished → replay the stored answer). */
+let lastActiveEvt = Date.now();
+setInterval(() => {
+  // 'starting…' with no events = admitted turn whose message.start was lost
+  // (streaming flag never set) — same stall, different flag state (11-21).
+  const awaiting = S.streaming || document.getElementById('turnHint').textContent === 'starting…';
+  if (awaiting && S.wsReady && Date.now() - lastActiveEvt > 60000) {
+    lastActiveEvt = Date.now();
+    rehydrateActive(true);
+  }
+}, 15000);
 async function rehydrateActive(force) {
   if (!S.active?.key || !S.wsReady) return null;
   if (S.streaming && !force) return S.active.sid;   // events flowing = runtime alive; never disturb a live turn
@@ -2314,6 +2336,21 @@ async function rehydrateActive(force) {
     if (r.session_id && r.session_id !== S.active.sid) {
       S.mySids.add(r.session_id);
       S.active.sid = r.session_id;
+    }
+    // Live-turn state sync (11-21): resume reports status 'working' while a
+    // turn is in flight. Restore the running UI on attach; if a FORCED
+    // reattach finds the turn finished (a socket blip ate the complete
+    // event), replay stored history so the answer isn't lost to a frozen
+    // partial bubble.
+    if (r.status === 'working' || r.status === 'spawning') {
+      if (!S.liveMsg) startAssistant();
+    } else if (force && (S.streaming || document.getElementById('turnHint').textContent === 'starting…')) {
+      // 'starting…' variant (11-21): admitted turn whose start event was lost;
+      // streaming flag never set, but a forced reattach must still replay the
+      // stored answer instead of leaving the hint frozen.
+      const row = (S.sessAll || []).find(x => x.id === S.active.key)
+        || { id: S.active.key, title: S.active.title };
+      openSession(row).catch(() => {});
     }
     return S.active.sid;
   } catch { return null; }
@@ -2493,6 +2530,7 @@ async function send() {
   const { node } = msgNode('user', text + (attNames.length ? '\n📎 ' + attNames.join('  ·  ') : ''));
   stream.appendChild(node); scrollDown();
   $('turnHint').textContent = 'starting…';
+  lastActiveEvt = Date.now();   // watchdog clock starts at admission, not at the previous turn's last event
   try {
     const res = await submitRehydrating(sendText, (text || sendText).slice(0, 60));
     S.freshSid = null;                  // first real turn: session.info is now ground truth
@@ -2506,9 +2544,42 @@ async function send() {
     if (st === 'steered' || st === 'redirected') {
       $('turnHint').textContent = 'Hermes is thinking…';
       sysNote(st === 'steered' ? '↪ steered into the live turn' : '↪ redirected the live turn');
+      if (st === 'redirected' && S.liveMsg) {
+        // The interrupted partial is finalized context; the rebuilt answer is
+        // a NEW response. Close the old bubble so the rebuilt deltas don't
+        // merge into the partial (and complete's shorter final text isn't
+        // dropped by the length guard). Steer keeps one bubble — same turn.
+        const body = S.liveMsg.node.querySelector('.body');
+        const caret = body.querySelector('.caret'); if (caret) caret.remove();
+        if (!S.liveMsg.raw) body.innerHTML = '<i style="color:var(--faint)">(interrupted)</i>';
+        S.liveMsg.node._raw = S.liveMsg.raw || '';
+        S.liveMsg = null;
+      }
     } else if (st === 'queued') {
       $('turnHint').textContent = 'queued — runs after this turn';
       sysNote('⏳ queued — runs as soon as this turn finishes');
+    } else if (st === 'rejected') {
+      // Wire contract: delivered=false → the client may re-admit once.
+      $('turnHint').textContent = 'starting…';
+      sysNote('↪ not delivered — re-sending after the live turn');
+      const rd = { text: sendText, title: (text || sendText).slice(0, 60) };
+      setTimeout(async () => {
+        if (!S.active?.sid) return;
+        try {
+          const r2 = await submitRehydrating(rd.text, rd.title);
+          if (r2?.status === 'rejected') throw new Error('rejected twice');
+        } catch {
+          $('input').value = rd.text; autoGrow(); refreshSend();
+          $('turnHint').textContent = '';
+          sysNote('⚠ still not delivered — press send again');
+        }
+      }, 1500);
+    } else if (st && st !== 'streaming' && st !== 'working' && st !== 'spawning') {
+      // Unknown status: never let the message look silently swallowed.
+      $('turnHint').textContent = '';
+      sysNote('⚠ gateway status "' + st + '" — if no reply follows, send again');
+      const inp = $('input');
+      if (!inp.value.trim()) { inp.value = text; autoGrow(); refreshSend(); }
     }
   } catch (e) {
     if (S.sentAttachments.length) {            // turn never ran: queue survives — chips back as pending

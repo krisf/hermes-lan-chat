@@ -220,11 +220,49 @@ Called from (a) `resumeRefresh()` when the WS survived the tab-away, (b) the
 `gateway.ready` handler on every reconnect, (c) `submitRehydrating()` — the
 send wrapper that retries ONCE after rehydrating when prompt.submit fails
 with /session not found|not_found|unknown session/i. The streaming guard
-(`S.streaming && !force` → skip) never disturbs a live turn; the send path
-forces because a not-found submit proves the runtime is gone. Gate
+(`S.streaming && !force` → skip) never disturbs a live turn on the passive
+paths; the send path AND `gateway.ready` reconnect force (a not-found submit
+proves the runtime is gone; a reconnect proves the live-turn subscription died
+with the old socket — see the 11-21 stall fix below). Gate
 (Playwright): establish a probe session, wait `!S.streaming`, fake
 S.active.sid, call resumeRefresh() → sid restored; fake again and send →
 reply arrives via auto-recovery; zero "not found" sys bubbles.
+
+### Live-turn stall on redirect / reconnect (11-21 fix)
+User report: sending into a busy session ("redirected to live turn") sometimes
+left the chat frozen at "thinking…" while the backend kept working — only a
+page reload healed it. Three client-side desyncs, proven with a raw-WS-frame
+Playwright trace (`scratch/redirectgate.py`, 18 checks):
+1. **Reconnect never re-attached.** `gateway.ready` called `rehydrateActive()`
+   which early-returns while `S.streaming`; the old socket's live-turn
+   subscription died with it, so no events ever arrived again. Now
+   `gateway.ready` forces (`rehydrateActive(true)`): resume answers
+   `status:'working'` mid-turn → placeholder restored; if the turn finished
+   while detached, the forced branch replays stored history via openSession.
+2. **Mid-turn attach looked idle.** `session.resume` returns `status:'working'`
+   while a turn runs, but openSession ignored it. Now it calls
+   `startAssistant()` (running hint + stop + caret) so deltas/tool events paint
+   on arrival.
+3. **Redirect merged bubbles.** An aborted partial gets NO `message.complete`,
+   so the rebuilt answer's deltas appended onto the old counting bubble. On
+   `redirected`/`queued` submit status the partial is finalized in place
+   (renderMarkdown + hljs) and cleared, so `message.start` mints a fresh bubble.
+
+Plus a **stall watchdog**: every 15s, if awaiting a turn (`S.streaming` OR the
+hint stuck at `starting…` — the admitted-but-start-event-lost variant) with no
+active event for 60s, force `rehydrateActive(true)`. The event clock only
+advances for events that pass the isActive gate; `send()` resets it so a fresh
+turn is never mistaken for a stall. The forced-replay branch covers BOTH
+`S.streaming` and the `starting…` hint.
+
+Gate (ALL GREEN 11-21): G1 redirect → separate bubbles, partial kept, idle at
+end; G2 attach mid-tool-turn → running UI + answer renders + idle; G3 drop ALL
+event frames 75s mid-stream → watchdog resume RPC captured, answer replayed,
+idle; G3b drop BEFORE send (start event lost) → `starting…` recovers via forced
+replay, hint cleared; G4 normal turn + mobile ≤392; zero pageerrors; probe
+sessions deleted. Gate pitfall: `message.complete` routinely lands ~2s after
+the last delta — idle assertions must poll `!S.streaming`, never sleep a fixed
+interval after the body fills.
 
 ### Search results survive background refreshes (11-15 regression fix)
 `renderSearch` paints into `#sesslist`, but MANY paths repaint that box via
