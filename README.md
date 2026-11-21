@@ -228,6 +228,51 @@ with the old socket — see the 11-21 stall fix below). Gate
 S.active.sid, call resumeRefresh() → sid restored; fake again and send →
 reply arrives via auto-recovery; zero "not found" sys bubbles.
 
+### Model picker reverting after selection (11-21 fix, rounds 6/6b/6c)
+
+Symptom: pick a model on an existing chat; the picker sometimes snaps back to
+Maple (the gateway default) and the NEXT SEND RUNS THE WRONG MODEL; re-picking
+"sticks" only until the next passive event.
+
+Root causes (three, all proven with in-page call traces — scratch/traceprobe.out):
+1. `applySessionInfo` unconditionally overwrote `S.pickModel` + the picker from
+   any passive `session.info` / resume report. After a runtime eviction or the
+   stall-fix's forced reattach on reconnect, those reports carry the gateway
+   default — the DB row's model column only updates when a turn RUNS, so a
+   recreated runtime legitimately reports a model different from the pick.
+2. Deferred `config.set` race: the gateway emits `session.info` confirming the
+   NEW model before the config.set response is processed. With the pick
+   recorded only on response, the round-6 authority guard mistook the
+   confirmation for a stale report and re-applied the OLD pick — whose response
+   then re-recorded the old intent (picks swapped between chats on reopen).
+3. The fresh-mint remint guard re-applied a stale `S.pickModel` (carried from
+   the previous chat) over the user's new pre-send pick, clobbering the
+   recorded intent; the stale-response drop then discarded the new pick.
+
+Fix doctrine — the user's explicit pick per session KEY is authoritative:
+- `S.picks[key]` is recorded SYNCHRONOUSLY at `setModel` entry, before any
+  await — intent exists before confirmation events can race it.
+- `applySessionInfo`: a passive report contradicting the recorded pick →
+  re-apply the pick via config.set once per runtime sid (`_repick`), never
+  overwrite; a matching report (or no recorded pick) → normal adopt path.
+- `setModel` response: dropped if a newer pick superseded it
+  (`S.picks[key] !== pick`); repaints the picker only if the user is still
+  viewing the session the response belongs to.
+- Every guard (freshSid remint, send-time `want`) reads `S.picks[key]` FIRST;
+  `S.pickModel` is only the fallback when no intent is recorded.
+- `openSession` restores `S.pickModel` from `S.picks[row.id]` before applying
+  resume info — per-chat memory survives reconnect/replay and chat switches.
+
+Gate (scratch/pickgate.py, 14/14 green): pick sticks; injected default
+session.info + patched-resume reopen never snap back and never push the stale
+default to the backend; a send after snapback attempts RUNS the picked model
+(DB model-column truth: z-ai/glm-5.3-flash); per-key picks restore across chat
+switches in both directions; fresh-mint pre-send pick holds the picker AND
+runs (DB: deepseek-v4.1-flash-1017); zero page errors; probes cleaned. The
+original symptom repro (scratch/pickrepro.py) is green post-fix, and the
+18-check live-turn stall gate was re-run green — the two fixes coexist.
+Briefs: MODEL-PICK-SNAPBACK-FIX-BRIEF{,-6B,-6C}.md (DSH rounds 6/6b/6c).
+
 ### Live-turn stall on redirect / reconnect (11-21 fix)
 User report: sending into a busy session ("redirected to live turn") sometimes
 left the chat frozen at "thinking…" while the backend kept working — only a

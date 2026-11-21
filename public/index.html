@@ -452,6 +452,7 @@ const S = {
   subs: new Map(),                     // subagent_id -> row {goal,status,model,tools,lastTool,depth}
   failedSubs: [],
   thinkOn: localStorage.getItem('lanthink') !== '0',
+  picks: {},                           // session key -> user's explicit model pick (survives reconnect/replay)
 };
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
@@ -884,11 +885,25 @@ function applySessionInfo(info) {
   // A session WE just minted can report the gateway default (Maple) via
   // session.info AFTER the send-guard already applied the user's pick — a
   // stale default, not user intent. Keep the pick and re-apply it once. (11-15)
-  if (S.freshSid === S.active.sid && S.pickModel && pick && pick !== S.pickModel) {
+  const mintPick = S.picks[S.active.key] || S.pickModel;   // r6c: latest intent wins — a remint must never resurrect a superseded pick
+  if (S.freshSid === S.active.sid && mintPick && pick && pick !== mintPick) {
     if (S.active._remint !== S.active.sid) {
       S.active._remint = S.active.sid;
-      setSelectModel(S.pickModel, S.pickModel);
-      setModel(S.pickModel).catch(() => {});
+      setSelectModel(mintPick, mintPick);
+      setModel(mintPick).catch(() => {});
+    }
+    return;
+  }
+  // The user's explicit pick for THIS session key is authoritative (11-21 r6):
+  // passive session.info / resume reports can carry the gateway default after
+  // a runtime eviction or reconnect replay — never overwrite the pick; re-apply
+  // it to the backend once per runtime sid instead.
+  const up = S.picks[S.active.key];
+  if (up && pick && pick !== up) {
+    if (S.active._repick !== S.active.sid) {
+      S.active._repick = S.active.sid;
+      setSelectModel(up, up);
+      setModel(up).catch(() => {});
     }
     return;
   }
@@ -902,12 +917,23 @@ function applySessionInfo(info) {
 }
 async function setModel(pick) {
   if (!MODELS[pick]) return;            // '__other' placeholder is not a model
-  if (!S.active?.sid) { S.pickModel = pick; $('modelSel').value = pick; return; }
+  const key = S.active?.key;
+  // Intent is authoritative the instant it is chosen — BEFORE any await (r6b):
+  // the gateway's session.info confirming this switch races the config.set
+  // response; if the pick were recorded only on response, the round-6 guard
+  // would mistake the confirmation for a stale report and revert the pick.
+  if (key) S.picks[key] = pick;
+  if (!S.active?.sid) { S.pickModel = pick; setSelectModel(pick, pick); return; }  // applied when the session mints
   try {
     let r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid });
     if (r?.confirm_required && !confirm(r.confirm_message || 'Switch model?')) return;
     if (r?.confirm_required) r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid, confirm_expensive_model: true });
-    if (r?.value) { S.pickModel = pick; S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
+    if (r?.value) {
+      if (key && S.picks[key] !== pick) return;   // a newer pick superseded this in-flight switch — never clobber it
+      S.pickModel = pick; if (key) S.picks[key] = pick;
+      // only repaint the picker if the user is still viewing the session this response belongs to
+      if (S.active?.key === key) { S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
+    }
     const suffix = ' · model → ' + pick;
     if (!$('topMeta').textContent.endsWith(suffix)) $('topMeta').textContent += suffix;
   } catch (e) { alert('model switch failed: ' + e.message); }
@@ -2190,6 +2216,7 @@ async function openSession(row) {
     S.active.sid = r.session_id;
     S.mySids.add(r.session_id); S.myKeys.add(row.id);
     S.subs.clear(); S.failedSubs = []; renderTray();
+    if (S.picks[row.id]) S.pickModel = S.picks[row.id];   // this chat's pick survives reconnect/replay; Edit-3 guard re-applies it if resume reports a stale default
     if (r.info?.model) { S.active.model = r.info.model; applySessionInfo(r.info); }
     reportView();
     applyThinking(r.session_id); loadSubagents();
@@ -2506,7 +2533,9 @@ async function send() {
   // The user's remembered pick (S.pickModel) survives session minting — the
   // session.info from session.create would otherwise snap the picker back to
   // the gateway default (Maple) and the send would run the wrong model (11-15).
-  const want = MODELS[S.pickModel] ? S.pickModel
+  const intent = S.active?.key && S.picks[S.active.key];   // r6c: recorded per-chat intent outranks a possibly-stale S.pickModel
+  const want = MODELS[intent] ? intent
+             : MODELS[S.pickModel] ? S.pickModel
              : MODELS[$('modelSel').value] ? $('modelSel').value : 'qwen3.8-27b-local';
   const cur = String(S.active?.model || '').toLowerCase();
   if (cur !== want.toLowerCase()) { try { await setModel(want); } catch {} }
