@@ -273,6 +273,34 @@ original symptom repro (scratch/pickrepro.py) is green post-fix, and the
 18-check live-turn stall gate was re-run green — the two fixes coexist.
 Briefs: MODEL-PICK-SNAPBACK-FIX-BRIEF{,-6B,-6C}.md (DSH rounds 6/6b/6c).
 
+### Condensed session list + date-ordered search (11-21, round 7)
+
+User order: "the session list should be condensed and only contain the title
+of the session. search should be ordered by date."
+
+- BOTH renderers (renderSessions, renderSearch) now emit title-only rows:
+  the `.t` div stays (pin marker inside it), the `.p` preview and `.m` meta
+  divs (timeAgo / msg count / source / here / branch badges) are gone. The
+  async branch-title upgrades that wrote into `.p`/`.m` were removed with
+  them (they would null-throw); parentTitleOf/branchParentOf definitions
+  stay for other callers.
+- Search sorts a COPY of the results by rowTs() descending (newest first)
+  before the dedupe loop — S.searchRes is never mutated, so the sticky-search
+  repaint path keeps working.
+- ORDER in the main list is untouched: server groupBranches() still hoists
+  pinned groups and keeps branch children adjacent to parents; `.child`
+  indent class, day headers, and the mobile 48px tap targets all stay.
+- CSS needed no changes (.srow .t already ellipsizes).
+
+Gate (scratch/listgate.py, 12/12 green): 100 rows all single-`.t`; DOM sid
+sequence === S.sessions sequence with .child ↔ _grouped parity; pinned +
+21 day headers present; search 'model' timestamps strictly descending;
+search rows title-only; background renderSessions() does not stomp results;
+clicking a search row opens that chat; clearing q restores the list; mobile
+390px no overflow + tap height OK; zero page errors. No probe sessions
+created (click test opened an existing chat read-only).
+Brief: SESSION-LIST-CONDENSE-BRIEF.md (DSH round 7, +8/−34).
+
 ### Live-turn stall on redirect / reconnect (11-21 fix)
 User report: sending into a busy session ("redirected to live turn") sometimes
 left the chat frozen at "thinking…" while the backend kept working — only a

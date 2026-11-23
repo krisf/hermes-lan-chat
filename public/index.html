@@ -2168,25 +2168,13 @@ function renderSessions() {
       box.appendChild(el);
     }
     const b = document.createElement('button'); b.className = 'srow' + (s._grouped ? ' child' : '') + (S.active?.key === s.id ? ' on' : '');
-    const srcBadge = (s.source && s.source !== 'desktop' && s.source !== 'tui') ? `<span class="badge">${esc(s.source)}</span>` : '';
-    const lanTag = S.myKeys.has(s.id) ? '<span class="badge lan">here</span>' : '';
-    // True branches only: list rows carry _branched_from on real forks. NEVER
-    // treat parent_session_id alone as a branch here (subagents / /new-reset
-    // children carry it too).
-    const pid = s._branched_from || null;
-    const branchBadge = pid ? '<span class="badge branch">⑂ branch</span>' : '';
-    const preview = pid ? esc(('branch of ' + (S.parentTitles.get(pid) || '…')).slice(0, 70))
-                        : esc((s.preview || '').slice(0, 70));
     b.dataset.sid = s.id;
-    b.innerHTML = `<div class="t">${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>
-      <div class="p">${preview}</div>
-      <div class="m">${s.is_active ? '<span class="dot"></span>' : ''}<span>${timeAgo(s.last_active || s.started_at || 0)}</span><span>${s.message_count || 0} msg</span>${srcBadge}${lanTag}${branchBadge}</div>`;
+    // Condensed rows (user order 11-21): title ONLY — no preview, no meta line.
+    // Branch grouping/pinning still drive ORDER (server groupBranches); the
+    // .child class keeps the visual indent. Pin marker stays in the title line.
+    b.innerHTML = `<div class="t">${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>`;
     b.onclick = () => openSession(s);
     box.appendChild(b);
-    if (pid) parentTitleOf(pid).then(t => {
-      const n = box.querySelector('.srow[data-sid="' + CSS.escape(s.id) + '"]');
-      if (n && n.isConnected && gen === S.viewGen) n.querySelector('.p').textContent = ('branch of ' + t).slice(0, 70);
-    });
   }
   if (!S.sessions.length) box.innerHTML = `<div class="day" style="padding:20px 8px">${S.showArch ? 'no archived chats' : 'no sessions yet'}</div>`;
   else if (!S.sessDone) renderSessFooter('load older sessions ↓');
@@ -2856,30 +2844,16 @@ $('q').addEventListener('input', () => {
 function renderSearch(results) {
   const box = $('sesslist'); box.innerHTML = '';
   const seen = new Set();
-  for (const r of results) {
+  const ordered = results.slice().sort((a, b) => rowTs(b) - rowTs(a));   // user order 11-21: search by date, newest first
+  for (const r of ordered) {
     const id = r.session_id || r.id; if (!id || seen.has(id)) continue; seen.add(id);
     const b = document.createElement('button'); b.className = 'srow';
     const snip = String(r.snippet || '').replace(/>>>/g, '').replace(/<<</g, '').slice(0, 90);
     b.dataset.sid = id;
-    b.innerHTML = `<div class="t">${esc((r.title || id).slice(0, 44))}</div><div class="p">${esc(snip)}</div>
-      <div class="m"><span>${timeAgo(rowTs(r))}</span><span class="badge">${esc(r.source||'?')}</span></div>`;
+    // Condensed like the main list: title only; date order comes from `ordered`.
+    b.innerHTML = `<div class="t"><span style="overflow:hidden;text-overflow:ellipsis">${esc(r.title || id)}</span></div>`;
     b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r), parent_session_id: r.parent_session_id });
     box.appendChild(b);
-    // Search rows carry parent_session_id (subagents/resets do too): upgrade
-    // only true branches, confirmed via model_config. No viewGen guard needed
-    // beyond isConnected — a search repaint replaces these nodes wholesale.
-    if (r.parent_session_id) {
-      branchParentOf(r).then(async pid => {
-        if (!pid) return;
-        const n = box.querySelector('.srow[data-sid="' + CSS.escape(id) + '"]');
-        if (!n || !n.isConnected) return;
-        const m = n.querySelector('.m');
-        if (m && !m.querySelector('.badge.branch')) m.insertAdjacentHTML('beforeend', '<span class="badge branch">⑂ branch</span>');
-        const t = await parentTitleOf(pid);
-        const n2 = box.querySelector('.srow[data-sid="' + CSS.escape(id) + '"]');
-        if (n2 && n2.isConnected) n2.querySelector('.p').textContent = ('branch of ' + t).slice(0, 70);
-      });
-    }
   }
   if (!seen.size) box.innerHTML = '<div class="day" style="padding:20px 8px">no matches</div>';
 }
