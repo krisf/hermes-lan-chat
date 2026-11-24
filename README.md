@@ -898,3 +898,44 @@ shells are filtered from UI+REST by design; clear them via the client's own
 
 Files: `public/index.html` only (+34/−6 over round 7). Briefs: `LIVE-DOT-BRIEF.md`
 (round 8, superseded signal), `LIVE-DOT-BRIEF-8B.md` (round 8b, shipped).
+
+## Reasoning-effort selector — per-model compatible levels, max default (2026-11-24, round 9)
+
+A second topbar `<select id="effortSel">` (`.effortpick`, beside `.modelpick`) sets the
+session's reasoning effort. It offers ONLY the levels the current model accepts on the
+wire and defaults to the highest compatible level — `max` for all four configured models.
+
+Compatible levels were curl-probed against each live route (200 vs 400), NOT taken from
+the catalog (the entry clamp is wide `none..max` for every route and is not authoritative
+for passthrough providers):
+- `qwen3.8-27b-local` (Maple): `none, minimal, high, max`. `low/medium/xhigh` → 400; the
+  chat template takes only `high`/`max`/`no_think`, and `none`/`minimal` turn thinking off.
+- `z-ai/glm-5.3-flash` (nano-gpt): `low, medium, high, max`. `none` → 400 (cannot disable
+  thinking on this route).
+- `qwen4-max-preview` (Alibaba): `none, low, medium, high, max`.
+- `deepseek-v4.1-flash-1017` (Alibaba): `none, low, medium, high, max`. `max` completes in
+  ~1.1s — the old flash high/xhigh timeout does NOT reproduce on the `-1017` route.
+The table lives in `EFFORTS` (per-model `{levels, def}`) + `EFFORT_LABELS` + `effortCat()`.
+
+Mechanism: effort uses the SAME session-scoped RPC as the voice call —
+`config.set { key:'reasoning', value:<level>, session_id }`. A level word sets the session
+reasoning EFFORT (`create_reasoning_override`); the display words `show/hide/full/clamp`
+are the separate 💭 btnThink feature and are untouched. Global `agent.reasoning_effort`
+is never written. `session.info.reasoning_effort` is the restore source on resume.
+
+Authority doctrine mirrors the model picker: `S.efforts[key]` is the authoritative pick,
+recorded synchronously in `setEffort` BEFORE any await so a racing passive `session.info`
+cannot clobber it; `S.pickEffort` is the pre-mint intent. `applySessionInfo` restores from
+`info.reasoning_effort` (clamped to the model's catalog) only when no explicit pick exists.
+A USER model switch (`modelSel.onchange` → `setModel` then `applyEffortDefault`) resets
+effort to the new model's `max` default, since the old level may be incompatible. The
+fresh-mint send guard applies `S.efforts[key] || S.pickEffort || def`. Boot `gateway.ready`
+populates the selector at `max`.
+
+Gate `effortgate9.py` = 9/9: boot default+options, all-4-model option repopulation+max on
+switch, effort change reaches backend (`config.get reasoning`), a real gateway turn at the
+selected effort completes, per-session persistence across a session switch, mobile 390px
+no-overflow, cleanup, zero pageerrors. Side benefit: defaulting+applying `max` on local
+sessions avoids the global `xhigh` 400/retry the local template rejects.
+
+Files: `public/index.html` only (+66/−1 over round 8b). Brief: `EFFORT-SELECTOR-BRIEF.md`.

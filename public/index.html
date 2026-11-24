@@ -239,6 +239,12 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
   font-size:12px;border-radius:9px;padding:6px 26px 6px 10px;outline:none;cursor:pointer}
 .modelpick select:focus{border-color:var(--accent2)}
 .modelpick::after{content:'▾';position:absolute;right:9px;top:6.5px;color:var(--muted);pointer-events:none;font-size:11px}
+.effortpick{position:relative;flex:0 0 auto;min-width:0;max-width:104px}
+.effortpick select{appearance:none;background:var(--panel);border:1px solid var(--border);color:var(--accent);
+  max-width:100%;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
+  font-size:12px;border-radius:9px;padding:6px 24px 6px 9px;outline:none;cursor:pointer}
+.effortpick select:focus{border-color:var(--accent2)}
+.effortpick::after{content:'▾';position:absolute;right:8px;top:6.5px;color:var(--muted);pointer-events:none;font-size:11px}
 .caret{display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:-2px;border-radius:2px;animation:blink 1s steps(2) infinite}
 @keyframes blink{50%{opacity:0}}
 
@@ -283,6 +289,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   .iconbtn{padding:6px 7px}
   .iconbtn .btxt{display:none}
   .modelpick{max-width:150px}
+  .effortpick{max-width:78px}
+  .effortpick select{font-size:11px;padding:6px 20px 6px 7px}
   aside{position:fixed;top:0;bottom:0;left:0;width:min(320px,87vw);z-index:5;
     transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}
   body.nav aside{transform:none;box-shadow:24px 0 60px rgba(0,0,0,.5)}
@@ -340,6 +348,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
       <option value="qwen4-max-preview">Qwen4 Max Preview · Alibaba</option>
       <option value="deepseek-v4.1-flash-1017">DeepSeek V4.1 Flash 1017 · Alibaba</option>
     </select></div>
+    <div class="effortpick" title="Reasoning effort — highest compatible is the default"><select id="effortSel"></select></div>
     <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
     <button class="iconbtn" id="btnSpeak" title="Auto-speak replies">🔊</button>
     <button class="iconbtn" id="btnVoice" title="Voice settings" style="display:none">🎛️</button>
@@ -457,6 +466,8 @@ const S = {
   failedSubs: [],
   thinkOn: localStorage.getItem('lanthink') !== '0',
   picks: {},                           // session key -> user's explicit model pick (survives reconnect/replay)
+  efforts: {},                         // session key -> authoritative reasoning-effort pick (mirrors picks)
+  pickEffort: null,                    // pre-mint effort intent (mirrors pickModel)
 };
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
@@ -477,6 +488,16 @@ function matchModel(m) {
   if (/qwen3[.-]?8-27b|qwen4exp/.test(m)) return 'qwen3.8-27b-local';
   return null;
 }
+// Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24).
+// Highest compatible = max for all four = the default. Levels not listed here 400 on that route.
+const EFFORTS = {
+  'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
+  'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
+  'qwen4-max-preview':        { levels: ['none','low','medium','high','max'],     def: 'max' },
+  'deepseek-v4.1-flash-1017': { levels: ['none','low','medium','high','max'],     def: 'max' },
+};
+const EFFORT_LABELS = { none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
+const effortCat = (m) => EFFORTS[m] || { levels:['none','low','medium','high','max'], def:'max' };
 const $ = (id) => document.getElementById(id);
 const stream = $('stream');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -601,6 +622,7 @@ function handleEvent(ev) {
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
     paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive();
+    populateEffort($('modelSel').value, effortCat($('modelSel').value).def);
     rehydrateActive(true);   // FORCE (11-21): the old socket's live-turn subscription died with it — a streaming turn must reattach too, or its events never arrive again (the reload-to-fix stall)
     return;
   }
@@ -913,6 +935,12 @@ function applySessionInfo(info) {
   }
   S.active.model = m;
   setSelectModel(pick, m);
+  { const ek = S.active.key, em = pick || m;
+    if (S.efforts[ek]) { populateEffort(em, S.efforts[ek]); }
+    else { const cat = effortCat(em);
+           const rep = info.reasoning_effort;
+           const eff = cat.levels.includes(rep) ? rep : cat.def;
+           S.efforts[ek] = eff; populateEffort(em, eff); } }
   if (!pick) return;                    // disallowed model: switched at send time
   S.pickModel = pick;                   // remembered choice follows the session we're looking at
   const TAGS = { 'qwen3.8-27b-local': 'qwen3.8-27b (local)', 'z-ai/glm-5.3-flash': 'glm-5.3-flash',
@@ -942,6 +970,38 @@ async function setModel(pick) {
     if (!$('topMeta').textContent.endsWith(suffix)) $('topMeta').textContent += suffix;
   } catch (e) { alert('model switch failed: ' + e.message); }
 }
+
+function populateEffort(model, selected) {
+  const sel = $('effortSel'); if (!sel) return effortCat(model).def;
+  const cat = effortCat(model);
+  const want = cat.levels.includes(selected) ? selected : cat.def;
+  sel.innerHTML = cat.levels.map(l => `<option value="${l}">${EFFORT_LABELS[l] || l}</option>`).join('');
+  sel.value = want;
+  return want;
+}
+// User-initiated effort change. Record intent synchronously BEFORE any await (same reason as
+// setModel: a racing session.info must not clobber it). Session-scoped config.set only.
+function setEffort(level) {
+  const key = S.active?.key;
+  const model = (key && S.picks[key]) || S.active?.model || $('modelSel').value;
+  const cat = effortCat(model);
+  if (!cat.levels.includes(level)) level = cat.def;
+  if (key) S.efforts[key] = level; else S.pickEffort = level;
+  const sid = S.active?.sid;
+  if (sid) rpc('config.set', { key:'reasoning', value:level, session_id:sid }, 8000).catch(() => {});
+  populateEffort(model, level);
+}
+// On a USER model switch the old level may be incompatible with the new route → reset to the
+// new model's highest compatible default and apply it.
+function applyEffortDefault(model) {
+  const key = S.active?.key;
+  const def = effortCat(model).def;
+  if (key) S.efforts[key] = def; else S.pickEffort = def;
+  const sid = S.active?.sid;
+  if (sid) rpc('config.set', { key:'reasoning', value:def, session_id:sid }, 8000).catch(() => {});
+  populateEffort(model, def);
+}
+$('effortSel').onchange = () => setEffort($('effortSel').value);
 
 /* ============================ thinking stream toggle ============================ */
 /* ================= VOICE (mic in / TTS out) ================= */
@@ -2535,6 +2595,11 @@ async function send() {
              : MODELS[$('modelSel').value] ? $('modelSel').value : 'qwen3.8-27b-local';
   const cur = String(S.active?.model || '').toLowerCase();
   if (cur !== want.toLowerCase()) { try { await setModel(want); } catch {} }
+  { const ek = S.active?.key;
+    const eWant = (ek && S.efforts[ek]) || S.pickEffort || effortCat(want).def;
+    const eff = populateEffort(want, eWant);
+    if (ek) S.efforts[ek] = eff;
+    if (S.active?.sid) rpc('config.set', { key:'reasoning', value:eff, session_id:S.active.sid }, 8000).catch(() => {}); }
   // queued attachments: ensure THIS sid's gateway queue holds them, then send
   let sendText = text;
   if (S.attachments.length) {
@@ -2871,7 +2936,7 @@ $('btnThink').onclick = async () => {
   paintThinkBtn();
   if (S.active?.sid) await applyThinking(S.active.sid);
 };
-$('modelSel').onchange = () => setModel($('modelSel').value);
+$('modelSel').onchange = async () => { const v = $('modelSel').value; await setModel(v); applyEffortDefault(v); };
 $('bannerAct').onclick = () => $('loginBox').showModal();
 $('loginCancel').onclick = () => $('loginBox').close();
 $('loginGo').onclick = async () => {
