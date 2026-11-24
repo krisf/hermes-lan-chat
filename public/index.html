@@ -65,6 +65,9 @@ aside{background:var(--side);border-right:1px solid var(--border);display:flex;f
 .srow.on{background:var(--panel2);border-color:#2c3a52}
 .srow .t{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:6px;align-items:center}
 .srow .t .pin{color:var(--warn);font-size:11px;flex:none}
+.srow .t .live{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;display:inline-block;animation:livepulse 1.5s ease-in-out infinite}
+@keyframes livepulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(63,179,127,.55)}50%{opacity:.45;box-shadow:0 0 0 5px rgba(63,179,127,0)}}
+@media (prefers-reduced-motion:reduce){.srow .t .live{animation:none;box-shadow:0 0 6px var(--ok)}}
 .srow .p{color:var(--muted);font-size:11.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .srow .m{color:var(--faint);font-size:10.5px;margin-top:2px;display:flex;gap:8px;align-items:center}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;display:inline-block;box-shadow:0 0 6px var(--ok)}
@@ -446,6 +449,7 @@ const S = {
   mySids: new Set(),                   // runtime session ids live on THIS ws
   myKeys: new Set(),                   // stored keys opened on THIS ws
   streaming: false, liveMsg: null, viewGen: 0,
+  live: {}, liveBusy: false,           // round 8b: session key -> live status from session.active_list
   branchMeta: new Map(), parentTitles: new Map(),   // branch display caches: row id -> parent id / parent id -> title
   wsGen: 0,
   leaseFork: null,                     // {key,sid,text,at}: lease refusal armed an auto-fork
@@ -596,11 +600,11 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
-    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard();
+    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive();
     rehydrateActive(true);   // FORCE (11-21): the old socket's live-turn subscription died with it — a streaming turn must reattach too, or its events never arrive again (the reload-to-fix stall)
     return;
   }
-  if (type === 'sessions.changed') { loadSessions(); return; }
+  if (type === 'sessions.changed') { loadSessions(); refreshLive(); return; }
   const sid = ev.session_id;
   // RENDER LEAK GUARD: the gateway broadcasts events for EVERY session this
   // socket has attached (S.mySids), including desktop/other-window sessions
@@ -650,7 +654,7 @@ function isMySession(rtSid) {
   return !!(rtSid && (S.mySids.has(rtSid) || (S.active && rtSid === S.active.sid)));
 }
 let _sdTimer = null;
-function sessionsDirty() { clearTimeout(_sdTimer); _sdTimer = setTimeout(loadSessions, 1200); }
+function sessionsDirty() { clearTimeout(_sdTimer); _sdTimer = setTimeout(() => { loadSessions(); refreshLive(); }, 1200); }
 
 /* ============================ rendering ============================ */
 function scrollDown() { stream.scrollTop = stream.scrollHeight; }
@@ -696,7 +700,7 @@ function renderAssistant() {
   });
 }
 function finishStream(silent, row) {
-  S.streaming = false; $('turnHint').textContent = ''; $('btnStop').style.display = 'none';
+  S.streaming = false; $('turnHint').textContent = ''; $('btnStop').style.display = 'none'; refreshLive();
   if (S.liveMsg) {
     const body = S.liveMsg.node.querySelector('.body');
     const caret = body.querySelector('.caret'); if (caret) caret.remove();
@@ -2172,7 +2176,11 @@ function renderSessions() {
     // Condensed rows (user order 11-21): title ONLY — no preview, no meta line.
     // Branch grouping/pinning still drive ORDER (server groupBranches); the
     // .child class keeps the visual indent. Pin marker stays in the title line.
-    b.innerHTML = `<div class="t">${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>`;
+    // Green pulse (user order 11-23): LIVE_WORKING/S.live = gateway session.active_list
+    // turn status (round 8b — REST is_active was a 300s recency window, NOT a working
+    // flag); S.streaming covers the open session instantly between polls.
+    const working = LIVE_WORKING.has(S.live[s.id]) || (S.active?.key === s.id && S.streaming);
+    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>`;
     b.onclick = () => openSession(s);
     box.appendChild(b);
   }
@@ -2851,7 +2859,8 @@ function renderSearch(results) {
     const snip = String(r.snippet || '').replace(/>>>/g, '').replace(/<<</g, '').slice(0, 90);
     b.dataset.sid = id;
     // Condensed like the main list: title only; date order comes from `ordered`.
-    b.innerHTML = `<div class="t"><span style="overflow:hidden;text-overflow:ellipsis">${esc(r.title || id)}</span></div>`;
+    const working = LIVE_WORKING.has(S.live[id]) || (S.active?.key === id && S.streaming);   // same green pulse as the main list
+    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(r.title || id)}</span></div>`;
     b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r), parent_session_id: r.parent_session_id });
     box.appendChild(b);
   }
@@ -2891,6 +2900,25 @@ refreshSend();
   }
 })();
 setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refresh
+// round 8b: TRUE working signal. REST is_active is a 300s recency window (stays true up
+// to 5 min after a turn ends); session.active_list returns the gateway's LIVE per-session
+// status. Poll over the existing WS pipe; rebuild the map wholesale so reaped sessions
+// drop out. Sessions live in OTHER processes (TUI/cron) are absent => no dot (honest).
+const LIVE_WORKING = new Set(['working', 'streaming', 'starting', 'resuming']);
+async function refreshLive() {
+  if (S.liveBusy || !S.ws || S.ws.readyState !== 1) return;
+  S.liveBusy = true;
+  try {
+    const r = await rpc('session.active_list', {}, 8000);
+    const m = {};
+    for (const x of (r.sessions || [])) m[x.session_key || x.id] = x.status;
+    S.live = m;
+    renderSessions(); if (S.searchRes) renderSearch(S.searchRes);
+  } catch (e) { /* keep last map; next tick retries */ }
+  finally { S.liveBusy = false; }
+}
+setInterval(() => { if (!document.hidden) refreshLive(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLive(); });
 
 /* Mobile bfcache: Chrome freezes backgrounded tabs, the 25s backstop is
  * throttled to a crawl, and the WS is often half-dead on restore — the list

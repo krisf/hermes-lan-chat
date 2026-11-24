@@ -856,3 +856,45 @@ parent with _grouped/_group_root, .child + ⑂ badge + "branch of <parent title>
 preview, group-key ordering respected, 17 local- branches visible, 3 in the
 archived page, zero noise rows, mobile 390 clean, full-list invariant sweep
 (no dupes, zero orphan children). Brief: BRANCH-LOCALID-FIX-BRIEF.md.
+
+## Live "working" indicator — green pulse on active sessions (2026-11-24, rounds 8 + 8b)
+
+User: "sessions that are actively working should have a green pulsing indicator
+light at the beginning of the session line in the list near where Pins are placed
+for pinned sessions." Shipped: an 8px green dot (`.srow .t .live`, `var(--ok)`,
+`livepulse` 1.5s opacity+box-shadow pulse; `prefers-reduced-motion` → steady glow)
+rendered BEFORE the 📌 pin and title in both `renderSessions()` and `renderSearch()`.
+
+ROOT CAUSE (round 8 → 8b): round 8 keyed the dot off REST `/api/sessions`
+`is_active`. That field is a 300s RECENCY heuristic, NOT a turn-running flag —
+`hermes_cli/web_routers/sessions.py` `_is_active()` = `ended_at is None AND
+now - last_active < _ACTIVE_WINDOW_S(300)`. It lingers true up to 5 min AFTER a
+turn ends (stale dots) → gate G5/G6 (dots must clear when idle) FAILED. The TRUE
+signal is the WS RPC `session.active_list` → `sessions[].status` ∈
+{idle,starting,waiting,working,streaming,resuming} (`tui_gateway/methods_session.py`);
+a probe (`semprobe8b.py`) confirmed status flips `working`→`idle` the INSTANT the
+turn ends while REST `is_active` was still true.
+
+MECHANISM (round 8b, client-only): `S.live` = id→status map rebuilt WHOLESALE by
+`refreshLive()` (`rpc('session.active_list',{},8000)`; reaped sessions drop out).
+Refresh on `gateway.ready`, `sessions.changed`, `sessionsDirty()`, `finishStream()`,
+a 5s `setInterval` (skipped when `document.hidden`), and `visibilitychange`.
+`LIVE_WORKING = new Set(['working','streaming','starting','resuming'])`; a row dots
+when `LIVE_WORKING.has(S.live[s.id]) || (S.active?.key===s.id && S.streaming)` — the
+`S.streaming` OR gives instant feedback on the open session between polls. Sessions
+with no live runtime in the gateway process are absent from `active_list` → no dot.
+
+GATE (`listgate8.py`, two Playwright pages, 400-word prompts for engine-contention
+tolerance): 18/18 — baseline invariant, instant dot on open, mid-turn dot + invariant,
+background-session dot, search-row dot, dots CLEAR ≤~10s after turn end (G5/G6),
+pinned working row shows dot+pin+📌 header together (G7), mobile drawer (G10),
+title-only/order/child/day regressions (G9), probe cleanup, zero page errors.
+G7 lesson: pinning is PATCH→loadSessions (~2s to land); waiting on a single `.live`
+selector then asserting pin+header races it — wait for the FULL conjunction.
+Cleanup lesson: `btnDel` close→DELETE has a lease race (close releases the delete
+lease async); settle ~1.5s or retry once. Empty 0-message `local-<sha>` runtime
+shells are filtered from UI+REST by design; clear them via the client's own
+`sessionFetch(key,'DELETE')` (rowFence GETs the single session for the fence).
+
+Files: `public/index.html` only (+34/−6 over round 7). Briefs: `LIVE-DOT-BRIEF.md`
+(round 8, superseded signal), `LIVE-DOT-BRIEF-8B.md` (round 8b, shipped).
