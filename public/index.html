@@ -343,9 +343,9 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div class="title" id="topTitle">New session</div>
     <div class="meta" id="topMeta"></div>
     <div class="modelpick" title="Session model"><select id="modelSel">
-      <option value="qwen3.8-27b-local">Maple (local)</option>
+      <option value="qwen3.8-27b-local">Private Local Inference</option>
       <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash · nano-gpt</option>
-      <option value="qwen4-max-preview">Qwen4 Max Preview · Alibaba</option>
+      <option value="qwen4-max">Qwen4 Max · Alibaba</option>
       <option value="deepseek-v4.1-flash-1017">DeepSeek V4.1 Flash 1017 · Alibaba</option>
     </select></div>
     <div class="effortpick" title="Reasoning effort — highest compatible is the default"><select id="effortSel"></select></div>
@@ -472,18 +472,18 @@ const S = {
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
   // model id, so a dead :8180 silently reroutes the session to metered OpenRouter.
-  // Display name for the local entry is "Maple (local)" (11-14 user rename); the
+  // Display name for the local entry is "Private Local Inference" (11-26 user rename); the
   // underlying alias qwen3.8-27b-local is unchanged.
   'qwen3.8-27b-local':  'qwen3.8-27b-local',
   'z-ai/glm-5.3-flash': 'z-ai/glm-5.3-flash --provider nano-gpt',
   // Alibaba Token Plan lane (local bridge :8757, night-rate gate handled bridge-side)
-  'qwen4-max-preview':           'qwen4-max-preview --provider alibaba-token-plan',
+  'qwen4-max':                   'qwen4-max --provider alibaba-token-plan',
   'deepseek-v4.1-flash-1017':    'deepseek-v4.1-flash-1017 --provider alibaba-token-plan',
 };
 function matchModel(m) {
   m = String(m || '').toLowerCase();
   if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
-  if (m.includes('qwen4-max')) return 'qwen4-max-preview';
+  if (m.includes('qwen4-max')) return 'qwen4-max';
   if (m.includes('v4.1-flash-1017')) return 'deepseek-v4.1-flash-1017';
   if (/qwen3[.-]?8-27b|qwen4exp/.test(m)) return 'qwen3.8-27b-local';
   return null;
@@ -493,7 +493,7 @@ function matchModel(m) {
 const EFFORTS = {
   'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
   'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
-  'qwen4-max-preview':        { levels: ['none','low','medium','high','max'],     def: 'max' },
+  'qwen4-max':                { levels: ['none','low','medium','high','max'],     def: 'max' },
   'deepseek-v4.1-flash-1017': { levels: ['none','low','medium','high','max'],     def: 'max' },
 };
 const EFFORT_LABELS = { none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
@@ -908,7 +908,7 @@ function applySessionInfo(info) {
   if (!info || !S.active) return;
   const m = info.model; if (!m) return;
   const pick = matchModel(m);
-  // A session WE just minted can report the gateway default (Maple) via
+  // A session WE just minted can report the gateway default (Private Local Inference) via
   // session.info AFTER the send-guard already applied the user's pick — a
   // stale default, not user intent. Keep the pick and re-apply it once. (11-15)
   const mintPick = S.picks[S.active.key] || S.pickModel;   // r6c: latest intent wins — a remint must never resurrect a superseded pick
@@ -944,7 +944,7 @@ function applySessionInfo(info) {
   if (!pick) return;                    // disallowed model: switched at send time
   S.pickModel = pick;                   // remembered choice follows the session we're looking at
   const TAGS = { 'qwen3.8-27b-local': 'qwen3.8-27b (local)', 'z-ai/glm-5.3-flash': 'glm-5.3-flash',
-                 'qwen4-max-preview': 'qwen4-max-preview', 'deepseek-v4.1-flash-1017': 'deepseek-v4.1-flash-1017' };
+                 'qwen4-max': 'qwen4-max', 'deepseek-v4.1-flash-1017': 'deepseek-v4.1-flash-1017' };
   $('modelTag').textContent = TAGS[pick] || pick;
 }
 async function setModel(pick) {
@@ -2577,7 +2577,7 @@ async function send() {
       // NOTE: deliberately NOT calling applySessionInfo here — a minted session's
       // model is the gateway default, not user intent; applying it clobbered the
       // remembered pick BEFORE the guard below (11-15 bug: pick qwen4 → send →
-      // picker snapped back to Maple and the session ran Maple).
+      // picker snapped back to the local model and the session ran the local model).
       if (r.info?.model) S.active.model = r.info.model;
     reportView();
       applyThinking(r.session_id);
@@ -2588,7 +2588,7 @@ async function send() {
   // allow-list guard: the four picks are the only models LAN sessions may run.
   // The user's remembered pick (S.pickModel) survives session minting — the
   // session.info from session.create would otherwise snap the picker back to
-  // the gateway default (Maple) and the send would run the wrong model (11-15).
+  // the gateway default (local) and the send would run the wrong model (11-15).
   const intent = S.active?.key && S.picks[S.active.key];   // r6c: recorded per-chat intent outranks a possibly-stale S.pickModel
   const want = MODELS[intent] ? intent
              : MODELS[S.pickModel] ? S.pickModel

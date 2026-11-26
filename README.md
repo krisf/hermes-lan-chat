@@ -939,3 +939,23 @@ no-overflow, cleanup, zero pageerrors. Side benefit: defaulting+applying `max` o
 sessions avoids the global `xhigh` 400/retry the local template rejects.
 
 Files: `public/index.html` only (+66/−1 over round 8b). Brief: `EFFORT-SELECTOR-BRIEF.md`.
+
+## Model labels — Private Local Inference + Qwen4 Max flagship (2026-11-26, round 10)
+
+Two label/ID updates in the picker (UI-only; gateway routes untouched):
+- Display `Maple (local)` → `Private Local Inference` (exactly, no suffix). The underlying
+  alias `qwen3.8-27b-local` is unchanged, so no route or config change is needed.
+- Dead `qwen4-max-preview` → live flagship `qwen4-max`. The preview ID was unset from
+  the Alibaba token-plan route on 11-25; `qwen4-max` is configured there with
+  context_length 262144 and was CLI-verified (`hermes -z ... -m qwen4-max` → PONG).
+  Updated at all six sites: `<option>`, `MODELS` command map, `matchModel`, `EFFORTS`
+  catalog, `TAGS`, and the explanatory comments. `matchModel('qwen4-max-preview')`
+  still resolves to `qwen4-max`, so old sessions/picks stay pointed at a live model.
+
+Verification: served page carries both new labels and zero `preview`/`Maple` strings;
+gate confirmed option values+labels, `qwen4-max --provider alibaba-token-plan`,
+backward alias, max effort default, and the local ladder intact. A live web-UI turn
+on Qwen4 Max returned the unique token `ZORBLATX42` (DB message ground truth, not
+the echoed prompt). Probe sessions and runtime shells deleted and DB-verified gone.
+
+Files: `public/index.html` only (+10/−10).
