@@ -979,6 +979,23 @@ wss.on('connection', (browser) => {
   let attempt = 0;
   let reconnectTimer = null;
   let queue = [];   // browser frames sent before backend is open
+  // Liveness on the relay->gateway hop. The gateway answers gateway.ping; a silently
+  // half-open socket never fires 'close', so without this the session's event transport
+  // dies while the browser stays connected (the "reload to see more output" stall).
+  let hbTimer = null, hbLast = 0, hbSeq = 0;
+  const hbIds = new Set();
+  const stopHeartbeat = () => { if (hbTimer) { clearInterval(hbTimer); hbTimer = null; } hbIds.clear(); };
+  const startHeartbeat = () => {
+    stopHeartbeat(); hbLast = Date.now();
+    hbTimer = setInterval(() => {
+      if (!backend || backend.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - hbLast > 50000) { try { backend.terminate(); } catch (_) {} return; }
+      const id = 'hb' + (++hbSeq); hbIds.add(id);
+      try { backend.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'gateway.ping', params: {} })); } catch (_) {}
+      if (hbIds.size > 8) hbIds.clear();
+    }, 20000);
+    hbTimer.unref?.();
+  };
 
   const parseSniff = (text) => {
     if (text.length > 12000) return null;
@@ -1002,10 +1019,13 @@ wss.on('connection', (browser) => {
     let opened = false;
     backend.on('open', () => {
       opened = true; attempt = 0;
+      startHeartbeat();
       send({ proxy_event: reconnect ? 'backend_reconnected' : 'backend_connected' });
       for (const q of queue.splice(0)) backend.send(q);
     });
     backend.on('message', (buf) => {
+      const hb = (() => { try { const j = JSON.parse(buf.toString('utf8')); return j && hbIds.has(j.id) ? j.id : null; } catch (_) { return null; } })();
+      if (hb) { hbIds.delete(hb); hbLast = Date.now(); return; }   // ping reply: consume, don't forward
       const text = buf.toString('utf8');
       if (!opened) opened = true;
       const j = parseSniff(text);
@@ -1015,6 +1035,7 @@ wss.on('connection', (browser) => {
     });
     backend.on('close', (code, reason) => {
       if (closed) return;
+      stopHeartbeat();
       const txt = (reason || Buffer.from('')).toString();
       if (!opened) {
         // Handshake never completed: the cached cookie/token is stale (the
@@ -1055,6 +1076,7 @@ wss.on('connection', (browser) => {
   });
   browser.on('close', () => {
     closed = true;
+    stopHeartbeat();
     chatConns.delete(browser);
     clearTimeout(reconnectTimer);
     if (backend) { try { backend.close(); } catch (_) {} }

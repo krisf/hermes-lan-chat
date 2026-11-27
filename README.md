@@ -959,3 +959,43 @@ on Qwen4 Max returned the unique token `ZORBLATX42` (DB message ground truth, no
 the echoed prompt). Probe sessions and runtime shells deleted and DB-verified gone.
 
 Files: `public/index.html` only (+10/−10).
+
+## Stream stalls — relay heartbeat + non-destructive reattach (2026-11-27, rounds 11 + 11b)
+
+Symptom: a long-running web session stops emitting output while the page still looks
+connected; only reloading and reopening the session shows the rest.
+
+Two independent defects, both proven with instrumented probes:
+
+1. **The relay never heartbeated its socket to the gateway.** `server.js` pinged browser
+   sockets every 30 s but sent nothing to the backend, even though the gateway answers
+   `gateway.ping` (`{ok:true}`, ~0.8 s measured). A silently half-open relay→gateway socket
+   never fired `close`, so the gateway kept writing a session's events into a dead socket
+   and the client's watchdog resume went into the same dead hop. A page reload was the only
+   way to build a fresh socket chain.
+   Fix: backend heartbeat every 20 s; if no reply for 50 s, `terminate()` and let the
+   existing reconnect/back-off run. Ping replies are consumed by the relay, not forwarded.
+   Proof (real `server.js` against a gateway that never answers): OPEN t=0, PING 20 s,
+   PING 40 s, CLOSE 60 s, re-OPEN 62 s.
+
+2. **Rebuilding the pane on reconnect races the live stream.** The first fix made
+   `gateway.ready` call `openSession()`, whose `/api/session-messages` snapshot is followed
+   by `stream.innerHTML = ''` + replay. Deltas and `message.complete` arriving during that
+   fetch render and are then erased; `finishStream()` nulls `S.liveMsg`, so nothing protects
+   them. Measured: 441 `message.delta` + `message.complete` received after reconnect, pane
+   empty at 561 chars.
+   Fix: on reconnect, **reattach only** (`rehydrateActive(true)`; `session.resume` rebinds
+   the transport — proven by 1109 event frames on a fresh socket). While the turn is
+   working, a new `backfillLiveTurn()` reads the latest history page (`order=latest`) and
+   only grows the live bubble when the current turn's assistant text is longer — never
+   replaces the pane. A full replay happens only when resume reports the turn is no longer
+   working and `S.wasWorking` (recorded before `finishStream` on socket close) says a turn
+   was in flight.
+
+Verification (`uiprobe3.py`, `STALL GATE 11B PASS` 5/5): forced client WS drop mid-turn →
+3673 frames after reconnect (1279 text + 2253 reasoning deltas), a 14,381-char answer
+visible in the DOM, zero `openSession` rebuilds while live, no page errors, probe session
+deleted. Regression smoke: 4-model picker, effort selector visible with `max` default and
+the local ladder `none/minimal/high/max`, live reply `OK11B`, title-only session row.
+
+Files: `server.js` (+22), `public/index.html` (+35/−2).

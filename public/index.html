@@ -461,6 +461,7 @@ const S = {
   live: {}, liveBusy: false,           // round 8b: session key -> live status from session.active_list
   branchMeta: new Map(), parentTitles: new Map(),   // branch display caches: row id -> parent id / parent id -> title
   wsGen: 0,
+  wasWorking: false,
   leaseFork: null,                     // {key,sid,text,at}: lease refusal armed an auto-fork
   subs: new Map(),                     // subagent_id -> row {goal,status,model,tools,lastTool,depth}
   failedSubs: [],
@@ -581,6 +582,7 @@ function connectWS() {
   ws.onmessage = (ev) => { try { handleFrame(JSON.parse(ev.data), gen); } catch (e) { console.warn(e); } };
   ws.onclose = () => {
     if (gen !== S.wsGen) return;
+    S.wasWorking = !!(S.streaming || document.getElementById('turnHint').textContent === 'starting…');
     S.wsReady = false; finishStream(true);
     S.mySids.clear(); S.myKeys.clear(); S.subs.clear(); S.failedSubs = []; renderTray();
     for (const [, p] of S.pending) { clearTimeout(p.timer); p.reject(new Error('gateway socket closed')); }
@@ -623,7 +625,10 @@ function handleEvent(ev) {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
     paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive();
     populateEffort($('modelSel').value, effortCat($('modelSel').value).def);
-    rehydrateActive(true);   // FORCE (11-21): the old socket's live-turn subscription died with it — a streaming turn must reattach too, or its events never arrive again (the reload-to-fix stall)
+    // Reattach only. A full openSession() rebuild here races the live stream: its history
+    // fetch can predate the turn's final message and its innerHTML replace wipes deltas that
+    // arrived while the fetch was in flight (observed: 441 deltas rendered, then erased).
+    rehydrateActive(true);
     return;
   }
   if (type === 'sessions.changed') { loadSessions(); refreshLive(); return; }
@@ -2427,7 +2432,9 @@ async function rehydrateActive(force) {
     // partial bubble.
     if (r.status === 'working' || r.status === 'spawning') {
       if (!S.liveMsg) startAssistant();
-    } else if (force && (S.streaming || document.getElementById('turnHint').textContent === 'starting…')) {
+      if (force && S.liveMsg) backfillLiveTurn();   // recover text emitted while the socket was dead
+    } else if (force && (S.streaming || S.wasWorking || document.getElementById('turnHint').textContent === 'starting…')) {
+      S.wasWorking = false;
       // 'starting…' variant (11-21): admitted turn whose start event was lost;
       // streaming flag never set, but a forced reattach must still replay the
       // stored answer instead of leaving the hint frozen.
@@ -2437,6 +2444,30 @@ async function rehydrateActive(force) {
     }
     return S.active.sid;
   } catch { return null; }
+}
+/* Non-destructive gap backfill (11-27b): after a forced reattach, read the LATEST page of stored
+   history and, if the CURRENT turn's assistant text (only rows after its final user row) is longer
+   than the live bubble, seed the bubble with it. Never replaces the pane — a wipe races live deltas.
+   Only grows raw, only while still streaming. */
+async function backfillLiveTurn() {
+  if (!S.active?.key || !S.liveMsg) return;
+  const gen = S.viewGen, key = S.active.key;
+  try {
+    const d = await api(`/api/session-messages?id=${encodeURIComponent(key)}&limit=200&order=latest&inline_images=false`);
+    if (gen !== S.viewGen || !S.liveMsg || !S.streaming) return;
+    const msgs = d.messages || [];
+    let u = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { u = i; break; }
+    if (u < 0) return;                       // current turn's prompt not in this page — stay safe
+    let txt = '';
+    for (let i = msgs.length - 1; i > u; i--) {
+      const m = msgs[i]; if (m.role !== 'assistant') continue;
+      const t = typeof m.content === 'string' ? m.content
+        : Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : '';
+      if (t) { txt = t; break; }
+    }
+    if (txt && txt.length > (S.liveMsg.raw || '').length) { S.liveMsg.raw = txt; renderAssistant(); }
+  } catch { /* offline/gate — live deltas still flow */ }
 }
 async function submitRehydrating(text, titlePreview) {
   try {
