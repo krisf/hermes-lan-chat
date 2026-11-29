@@ -1036,3 +1036,20 @@ deleted and DB-verified gone. Deploy asserted `VOICE CONTRACT OK`.
 
 Files: `resolve-local-model.js` (new), `server.js` (+~22), `public/index.html`
 (+~18), `Dockerfile` (+1 COPY).
+
+## Mobile viewport fit — visual viewport vs 100dvh (2026-11-29)
+
+Symptom (user screenshot, Android installed app / 1080×2340 @3x = 360×780 CSS px):
+the composer's lower controls were cut off at the bottom and the user had to scroll
+slightly; the top header itself was fully visible, and the title `Bu…` truncation was
+horizontal ellipsis, not vertical clipping. `100dvh` is the whole display, including
+Android's 3-button navigation bar (bottom 44 CSS px), so a full-dvh shell placed the
+composer below the usable area. Fix: mobile-only CSS `html,body{height:var(--app-h,100dvh)}`
+plus `fitAppViewport()` sets `--app-h` from `visualViewport.height` when it is smaller
+than `innerHeight` and updates it on resize; desktop keeps the normal 100% shell.
+
+Verification (`layoutgate.py`): simulated 780 display / 736 usable — composer bottom
+736, no document overflow, var applied, stream shrank from 569 to 525 px; desktop
+1440×900 unchanged (composer bottom 900, no var, no overflow). Screenshot vision-checked.
+
+Files: `public/index.html` only.

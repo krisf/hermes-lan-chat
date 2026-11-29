@@ -279,7 +279,12 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .scrim{position:fixed;inset:0;background:rgba(5,8,14,.55);backdrop-filter:blur(2px);z-index:4;
   opacity:0;pointer-events:none;transition:opacity .2s}
 @media (max-width:780px),(pointer:coarse) and (max-width:900px){
-  html,body{height:100%;height:100dvh}
+  /* Mobile shell height follows the VISUAL viewport: 100dvh is the full
+     display, but Android's 3-button nav bar occupies the bottom 44 CSS px, so
+     a full-dvh shell clips the composer instead of showing it. JS sets
+     --app-h from visualViewport.height (viewport minus system chrome) and
+     updates it on resize. Desktop keeps the normal 100% shell. */
+  html,body{height:100%;height:var(--app-h,100dvh)}
   html{overflow-x:clip}                  /* nothing may ever widen the layout viewport */
   body{grid-template-columns:1fr}
   .menubtn{display:grid;place-items:center}
@@ -3051,6 +3056,22 @@ async function checkBuild(manual) {
     if (r.build && APP_BUILD && r.build !== APP_BUILD) location.reload();  // new deploy landed — resurrect
   } catch { /* offline/gate — ignore */ }
 }
+/* Mobile viewport fit: 100dvh includes Android's 3-button nav bar, so the
+   composer's bottom controls fall outside the usable area. The visual viewport
+   is the app-visible area; keep the shell at that height and update on resize.
+   Only applies on a mobile layout — desktop is untouched. */
+function fitAppViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const mobile = matchMedia('(max-width:780px),(pointer:coarse) and (max-width:900px)').matches;
+  if (!mobile) { document.documentElement.style.removeProperty('--app-h'); return; }
+  const h = vv.height;
+  if (h > 0 && h < window.innerHeight) document.documentElement.style.setProperty('--app-h', h + 'px');
+  else document.documentElement.style.removeProperty('--app-h');
+}
+fitAppViewport();
+window.visualViewport?.addEventListener('resize', fitAppViewport);
+window.addEventListener('resize', fitAppViewport);
 setInterval(() => checkBuild(false), 300000);   // 5 min while a long-lived tab idles
 function resumeRefresh() {
   if (document.visibilityState !== 'visible') return;
