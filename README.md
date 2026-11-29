@@ -1053,3 +1053,11 @@ Verification (`layoutgate.py`): simulated 780 display / 736 usable — composer 
 1440×900 unchanged (composer bottom 900, no var, no overflow). Screenshot vision-checked.
 
 Files: `public/index.html` only.
+
+## Model switcher full-web gate — all scenarios (2026-11-29)
+
+Ran `modelgate.py` against the live dashboard: 20/20 PASS. Verified boot labels/4 models/max effort; all four models actually route and reply on live turns (backend DB model ground truth, not DOM echo); per-model effort option sets and max defaults; fresh-mint pick survives stale `session.info`; switch after first send resets effort to max and changes the same session's backend model; per-session A/B model persistence across `openSession`; passive `session.info` cannot clobber explicit pick; session-scoped `config.get` effort high→max on model switch; WS reconnect restores model AND effort; `qwen4-max-preview` backward alias; mobile picker visible/no overflow; no page errors; all probe sessions deleted.
+
+Fixed one real defect found by the gate: `gateway.ready` reconnect handler reset the effort selector to the model default despite `S.efforts[key]` holding the user's choice. It now restores the session's stored effort before reattach. Other early failures were harness artifacts: DB commit lag and `S.streaming` can stay true after the answer is already persisted, and mobile selector options paint over ~600ms — gate now polls DB truth and option sets.
+
+Files: `public/index.html`, `README.md`.

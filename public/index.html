@@ -630,7 +630,9 @@ function handleEvent(ev) {
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
     paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive(); refreshLocalAuto();
-    populateEffort($('modelSel').value, effortCat($('modelSel').value).def);
+    { const ek = S.active && S.active.key, em = $('modelSel').value;
+      // Reconnect must restore THIS session's effort, not reset it to the model default.
+      populateEffort(em, (ek && S.efforts[ek]) || effortCat(em).def); }
     // Reattach only. A full openSession() rebuild here races the live stream: its history
     // fetch can predate the turn's final message and its innerHTML replace wipes deltas that
     // arrived while the fetch was in flight (observed: 441 deltas rendered, then erased).
