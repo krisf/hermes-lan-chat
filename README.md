@@ -1044,8 +1044,11 @@ reports whenever the engine serves `qwen3.8-27b:auto`; when auto is absent the
 pin is a no-op, so the session keeps its current model and the proxy's alias
 fallback is unchanged. `refreshLocalAuto()` runs at call start and again before
 the first turn (covers a fresh mint and a stale 5-min cache), and the pre-call
-model is restored on hang-up — session-scoped, same pattern as the reasoning
-and persona pins, with no picker entry to maintain.
+model is restored on hang-up when one was known (a lazily minted session has no
+pre-call model, so that case is a no-op) — session-scoped, same pattern as the
+reasoning and persona pins, with no picker entry to maintain.
+The gateway has no `config.get` for `model`; the authoritative read-back is the
+`{value}` returned by `config.set`, plus the `session.info` event the page uses.
 
 Verification: `test/chrome-call-smoke.js` gained B4m/B4n/B4o (proxy resolved
 auto, `CALL.modelPinned` with a non-auto `prevModel`, gateway `config.get` read
