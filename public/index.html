@@ -1407,10 +1407,12 @@ async function callModelSet() {
   if (!(await ensureSidForAttach())) return false;
   const sid = S.active && S.active.sid; if (!sid) return false;
   try {
-    const g = await rpc('config.get', { session_id: sid, key: 'model' });
-    CALL.prevModel = (g && g.value) || null;
+    // the gateway has no config.get for model — config.set's {value} is the
+    // authoritative read-back; remember the current page model for hang-up.
+    CALL.prevModel = String((S.active && S.active.model) || '').split(' ')[0] || null;
+    const r = await rpc('config.set', { session_id: sid, key: 'model', value: S.localAuto.model });
+    if (r && r.value && String(r.value).split(' ')[0] !== String(S.localAuto.model)) return false;
     CALL.modelPinned = true;
-    await rpc('config.set', { session_id: sid, key: 'model', value: S.localAuto.model });
     if (S.active) S.active.model = String(S.localAuto.model).split(' ')[0];
     return true;
   } catch (e) { return false; }                          // never wedge a call over a settings hiccup
