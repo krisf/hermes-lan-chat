@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server.js ./
+COPY resolve-local-model.js ./
 COPY public ./public
 # Canadian IP blocks (ipdeny.com; refreshed weekly at runtime too). Baked so
 # the geo-fence works even on a cold start with no network.

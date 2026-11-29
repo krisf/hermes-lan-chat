@@ -469,6 +469,7 @@ const S = {
   picks: {},                           // session key -> user's explicit model pick (survives reconnect/replay)
   efforts: {},                         // session key -> authoritative reasoning-effort pick (mirrors picks)
   pickEffort: null,                    // pre-mint effort intent (mirrors pickModel)
+  localAuto: null,                     // /api/local-model → {available,model}; proxy resolves the local pick
 };
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
@@ -623,7 +624,7 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
-    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive();
+    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive(); refreshLocalAuto();
     populateEffort($('modelSel').value, effortCat($('modelSel').value).def);
     // Reattach only. A full openSession() rebuild here races the live stream: its history
     // fetch can predate the turn's final message and its innerHTML replace wipes deltas that
@@ -939,6 +940,17 @@ function applySessionInfo(info) {
     return;
   }
   S.active.model = m;
+  /* Local pick → auto route whenever the engine serves it. The relay rewrites
+   * an explicit pick; this covers sessions that OPEN on the plain alias
+   * (fresh mint, resume, reconnect) so they don't stay on the stock path just
+   * because the user never touched the picker. Once per runtime sid; when the
+   * route is absent the proxy answers with the alias and nothing changes. */
+  if (pick === 'qwen3.8-27b-local' && S.localAuto && S.localAuto.available
+      && String(m) !== String(S.localAuto.model || '')
+      && S.active._autolocal !== S.active.sid) {
+    S.active._autolocal = S.active.sid;
+    setModel('qwen3.8-27b-local').catch(() => {});
+  }
   setSelectModel(pick, m);
   { const ek = S.active.key, em = pick || m;
     if (S.efforts[ek]) { populateEffort(em, S.efforts[ek]); }
@@ -2720,6 +2732,13 @@ async function send() {
 async function loadModel() {
   try { const m = await api('/api/model'); $('modelTag').textContent = short(m.model); } catch {}
 }
+/* Local pick resolution ("Private Local Inference"): the proxy probes :8180 and
+ * reports whether the CAST auto route is being served. Cached here for the
+ * picker; refreshed on connect and every 5 minutes (engine swaps). */
+async function refreshLocalAuto() {
+  try { S.localAuto = await api('/api/local-model'); } catch { S.localAuto = null; }
+}
+setInterval(() => { if (S.wsReady) refreshLocalAuto(); }, 300000);
 
 /* ============================ composer ============================ */
 const input = $('input');

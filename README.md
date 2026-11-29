@@ -999,3 +999,40 @@ deleted. Regression smoke: 4-model picker, effort selector visible with `max` de
 the local ladder `none/minimal/high/max`, live reply `OK11B`, title-only session row.
 
 Files: `server.js` (+22), `public/index.html` (+35/−2).
+
+## Local pick → CAST auto route, alias fallback (2026-11-29, round 13)
+
+"Private Local Inference" now runs the engine's CAST auto route whenever the
+engine serves it, and silently stays on the plain alias when it does not —
+no picker entry to maintain, no user action needed.
+
+- **Server (`resolve-local-model.js`, required by `server.js`)**: probes
+  `<backend host>:8180/v1/models` (60 s cache, 2.5 s timeout; `LLM_MODELS_URL`
+  overrides) and answers whether `qwen3.8-27b:auto` is listed. The relay
+  rewrites a browser `config.set {key:'model', value:'qwen3.8-27b-local'}` frame
+  to `qwen3.8-27b:auto` before forwarding; every other model passes through
+  verbatim, and a probe failure forwards the frame unchanged (the alias is the
+  normal path, never an error). `GET /api/local-model` reports
+  `{pick, available, model}` for the UI and for debugging.
+- **Client (`public/index.html`)**: `S.localAuto` is fetched on `gateway.ready`
+  and refreshed every 5 min. `applySessionInfo` re-applies the local pick once
+  per runtime sid when the session opened on the alias and the auto route is
+  available — this is what moves a fresh mint / resumed / reconnected session
+  onto `:auto` without the user ever touching the picker (the saved pick,
+  effort ladder and `matchModel` mapping are unchanged; `:auto` still matches
+  the `qwen3.8-27b` pattern, so the picker keeps reading "Private Local
+  Inference"). Loops are impossible: the re-apply is guarded per sid and the
+  proxy only ever answers with an id the engine actually lists.
+
+Verification (2026-11-29): resolver unit matrix — auto served → `:auto`;
+Inkling-only listing → alias; dead endpoint → alias; `qwen4-max` untouched.
+Deployed `/api/local-model` → `{"available":true,"model":"qwen3.8-27b:auto"}`.
+WS relay probe sending the exact browser frame `config.set(model=qwen3.8-27b-local)`
+got back `value: qwen3.8-27b:auto`, and the stored session ran on it (reply
+`PONG`). Browser probe (headless Chromium, real gate login): fresh session with
+the picker untouched on "Private Local Inference" stored model
+`qwen3.8-27b:auto` and answered `PONG`, zero page errors. Probe sessions
+deleted and DB-verified gone. Deploy asserted `VOICE CONTRACT OK`.
+
+Files: `resolve-local-model.js` (new), `server.js` (+~22), `public/index.html`
+(+~18), `Dockerfile` (+1 COPY).

@@ -34,6 +34,13 @@ const { WebSocket, WebSocketServer } = require('ws');
 
 const BACKEND = (process.env.BACKEND || 'http://100.120.40.115:9119').replace(/\/+$/, '');
 const BACKEND_URL = new URL(BACKEND);
+
+/* "Private Local Inference" pick: qwen3.8-27b:auto when the CAST engine serves
+ * it, else the qwen3.8-27b-local alias (normal path). The probe hits the same
+ * host as the backend on :8180; LLM_MODELS_URL overrides it. */
+const { LOCAL_PICK_MODEL, LOCAL_AUTO_MODEL, autoAvailable, resolvePickModel } = require('./resolve-local-model');
+const LLM_MODELS_URL = process.env.LLM_MODELS_URL
+  || `${BACKEND_URL.protocol}//${BACKEND_URL.hostname}:8180/v1/models`;
 // The backend rejects any Host that isn't the interface it bound to.
 const BACKEND_HOST = process.env.BACKEND_HOST_HEADER || BACKEND_URL.host;
 const PORT = parseInt(process.env.PORT || '8898', 10);
@@ -773,6 +780,13 @@ const AUDIO_PATHS = new Set(['/api/audio/transcribe', '/api/audio/speak', '/api/
 const STT_URL = process.env.STT_URL || '';
 
 async function handleApi(req, res, u) {
+  /* Debug/inspection endpoint: what the local pick resolves to right now. */
+  if (u.pathname === '/api/local-model' && req.method === 'GET') {
+    let available = false;
+    try { available = await autoAvailable(LLM_MODELS_URL); } catch (_) { available = false; }
+    return json(res, 200, { pick: LOCAL_PICK_MODEL, available,
+                            model: available ? LOCAL_AUTO_MODEL : LOCAL_PICK_MODEL });
+  }
   if (u.pathname.startsWith('/api/push/')) {
     const send = (code, obj) => json(res, code, obj);
     if (u.pathname === '/api/push/key' && req.method === 'GET') return send(200, { key: process.env.VAPID_PUBLIC_KEY || '', enabled: PUSH_ON });
@@ -1067,6 +1081,23 @@ wss.on('connection', (browser) => {
     if (j) {
       if (j.method === 'hc.view') { sniffBrowserJson(j); return; }   // proxy-internal control frame
       sniffBrowserJson(j);
+      /* Local pick → auto route. Awaited outside the sync path so the engine
+       * probe never blocks the socket; other frames forward verbatim. */
+      if (j.method === 'config.set' && j.params && j.params.key === 'model'
+          && String(j.params.value || '').trim() === LOCAL_PICK_MODEL) {
+        resolvePickModel(j.params.value, LLM_MODELS_URL)
+          .then((model) => {
+            if (model !== LOCAL_PICK_MODEL) { j.params.value = model; }
+            const frame = model !== LOCAL_PICK_MODEL ? JSON.stringify(j) : text;
+            if (backend && backend.readyState === WebSocket.OPEN) backend.send(frame);
+            else if (!closed) { queue.push(frame); if (queue.length > 64) queue.shift(); }
+          })
+          .catch(() => {
+            if (backend && backend.readyState === WebSocket.OPEN) backend.send(text);
+            else if (!closed) { queue.push(text); if (queue.length > 64) queue.shift(); }
+          });
+        return;
+      }
     }
     if (backend && backend.readyState === WebSocket.OPEN) backend.send(text);
     else if (!closed) {
