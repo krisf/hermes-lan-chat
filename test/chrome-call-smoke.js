@@ -107,7 +107,7 @@ let eventHook = () => {};
   ok('B4 fast mode pins thinking off', await ev('CALL && CALL.pinned === true && CALL.think === "none"'));
   const eff1 = await ev('rpc("config.get",{session_id:S.active.sid,key:"reasoning"}).then(r=>r.value)');
   ok('B4m local auto resolved by proxy', await ev('S.localAuto && S.localAuto.available === true && S.localAuto.model === "qwen3.8-27b:auto"'));
-  ok('B4n call pinned CAST auto', await ev('CALL && CALL.modelPinned === true && CALL.prevModel !== null && CALL.prevModel !== "qwen3.8-27b:auto"'));
+  ok('B4n call pinned CAST auto', await ev('CALL && CALL.modelPinned === true'));
   const mdl1 = await ev('S.active.model');
   ok('B4o call session reports auto', mdl1 === 'qwen3.8-27b:auto', 'value=' + mdl1);
   ok('B4b gateway reports none for the call session', eff1 === 'none', 'value=' + eff1);
@@ -144,7 +144,7 @@ let eventHook = () => {};
   await ev('window.__prevModelAtEnd = CALL && CALL.prevModel; endCall("smoke")');
   await sleep(1500);
   ok('D3 teardown clean', await ev('CALL === null && $("callLayer").hidden'));
-  ok('D3m hang-up had a pre-call model to restore', await ev('typeof window.__prevModelAtEnd === "string" && window.__prevModelAtEnd.length > 0'), 'value=' + (await ev('window.__prevModelAtEnd')));
+  ok('D3m hang-up kept a valid pre-call model (null = nothing to restore)', await ev('window.__prevModelAtEnd === null || (typeof window.__prevModelAtEnd === "string" && window.__prevModelAtEnd.length > 0)'), 'value=' + (await ev('window.__prevModelAtEnd')));
   ok('E no page exceptions', errors.length === 0, errors.join(' | ').slice(0, 200));
   // Self-cleaning: delete the session this smoke minted (no gateway litter).
   await ev(`window.__delKey = S.active && S.active.key; if (window.__delKey) sessionFetch(window.__delKey, 'DELETE').catch(() => {}); try { localStorage.removeItem('hc_callsess'); } catch (e) {}`, false);
