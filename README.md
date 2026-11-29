@@ -1037,6 +1037,20 @@ deleted and DB-verified gone. Deploy asserted `VOICE CONTRACT OK`.
 Files: `resolve-local-model.js` (new), `server.js` (+~22), `public/index.html`
 (+~18), `Dockerfile` (+1 COPY).
 
+## Voice calls pin the CAST auto route (2026-11-29, round 14)
+
+Two-way calls now pin the CALL session's `model` to whatever `/api/local-model`
+reports whenever the engine serves `qwen3.8-27b:auto`; when auto is absent the
+pin is a no-op, so the session keeps its current model and the proxy's alias
+fallback is unchanged. `refreshLocalAuto()` runs at call start and again before
+the first turn (covers a fresh mint and a stale 5-min cache), and the pre-call
+model is restored on hang-up — session-scoped, same pattern as the reasoning
+and persona pins, with no picker entry to maintain.
+
+Verification: `test/chrome-call-smoke.js` gained B4m/B4n/B4o (proxy resolved
+auto, `CALL.modelPinned` with a non-auto `prevModel`, gateway `config.get` read
+back auto) and D3m (hang-up restored the pre-call model).
+
 ## Mobile viewport fit — visual viewport vs 100dvh (2026-11-29)
 
 Symptom (user screenshot, Android installed app / 1080×2340 @3x = 360×780 CSS px):
