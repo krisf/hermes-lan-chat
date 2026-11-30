@@ -1429,13 +1429,15 @@ function callModelRestore(c) {
  * — so a call pins the `voice` persona (agent.personalities.voice in
  * ~/.hermes/config.yaml) and restores the previous value at call end. config.set
  * persists globally, so the hc_persona flag lets a tab that died mid-call
- * self-heal the global value on next boot. */
+ * self-heal the global value on next boot. A `voice` reported as the previous value is a
+ * STRANDED pin, not a preference: restoring it would re-poison every surface, so it is
+ * normalized to `none` here, in the hang-up restore, and in the boot guard. */
 async function callPersonaSet() {
   if (!CALL || CALL.persona) return;
   const sid = S.active && S.active.sid; if (!sid) return;
   try {
     const g = await rpc('config.get', { session_id: sid, key: 'personality' });
-    CALL.prevPersona = (g && g.value) || 'none';
+    CALL.prevPersona = ((g && g.value) === 'voice' || !(g && g.value)) ? 'none' : g.value;
     CALL.persona = true;
     localStorage.setItem('hc_persona', CALL.prevPersona);
     await rpc('config.set', { session_id: sid, key: 'personality', value: 'voice' });
@@ -1444,14 +1446,16 @@ async function callPersonaSet() {
 function callPersonaRestore(c) {
   if (!c || !c.persona) return;
   const sid = S.active && S.active.sid;
-  if (sid && c.prevPersona) rpc('config.set', { session_id: sid, key: 'personality', value: c.prevPersona }).catch(() => {});
+  const back = (c.prevPersona && c.prevPersona !== 'voice') ? c.prevPersona : 'none';
+  if (sid) rpc('config.set', { session_id: sid, key: 'personality', value: back }).catch(() => {});
   localStorage.removeItem('hc_persona');
 }
 function personaStaleGuard() {                           // once per boot, after gateway.ready
   const prev = localStorage.getItem('hc_persona');
   if (prev === null) return;
   localStorage.removeItem('hc_persona');
-  rpc('config.set', { key: 'personality', value: prev || 'none' }).catch(() => {});
+  const back = (prev && prev !== 'voice') ? prev : 'none';
+  rpc('config.set', { key: 'personality', value: back }).catch(() => {});
 }
 
 async function startCall() {
