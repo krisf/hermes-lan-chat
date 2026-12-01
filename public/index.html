@@ -466,6 +466,7 @@ const S = {
   live: {}, liveBusy: false,           // round 8b: session key -> live status from session.active_list
   branchMeta: new Map(), parentTitles: new Map(),   // branch display caches: row id -> parent id / parent id -> title
   wsGen: 0,
+  lastFrameAt: 0,                      // Date.now() of the last received WS frame (liveness)
   wasWorking: false,
   leaseFork: null,                     // {key,sid,text,at}: lease refusal armed an auto-fork
   subs: new Map(),                     // subagent_id -> row {goal,status,model,tools,lastTool,depth}
@@ -584,8 +585,8 @@ function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   S.ws = ws; S.wsGen++; const gen = S.wsGen;
-  ws.onopen = () => { reportView(); /* wait for gateway.ready / proxy_event */ };
-  ws.onmessage = (ev) => { try { handleFrame(JSON.parse(ev.data), gen); } catch (e) { console.warn(e); } };
+  ws.onopen = () => { S.lastFrameAt = Date.now(); reportView(); /* wait for gateway.ready / proxy_event */ };
+  ws.onmessage = (ev) => { S.lastFrameAt = Date.now(); try { handleFrame(JSON.parse(ev.data), gen); } catch (e) { console.warn(e); } };
   ws.onclose = () => {
     if (gen !== S.wsGen) return;
     S.wasWorking = !!(S.streaming || document.getElementById('turnHint').textContent === 'starting…');
@@ -597,6 +598,26 @@ function connectWS() {
     setTimeout(() => { if (S.wsGen === gen && (S.ws?.readyState ?? 3) > 1) connectWS(); }, 2500);
   };
 }
+/* Half-open socket recovery (11-25): readyState can stay 1 while sends vanish
+ * and no close fires (mobile NAT timeout, network switch, frozen tab). Tear the
+ * dead socket down explicitly and build a fresh one. */
+function forceReconnect() {
+  const old = S.ws;
+  if (old) {
+    old.onopen = null; old.onmessage = null; old.onclose = null;
+    try { old.close(); } catch {}
+  }
+  for (const [, p] of S.pending) { clearTimeout(p.timer); p.reject(new Error('gateway socket replaced')); }
+  S.pending.clear();
+  S.wsReady = false;
+  S.wsGen++;
+  connectWS();
+}
+setInterval(() => {
+  if (!S.wsReady || !S.ws || S.ws.readyState !== 1) return;
+  if (Date.now() - S.lastFrameAt < 45000) return;   // recent traffic = alive; never disturb it
+  rpc('gateway.ping', {}, 8000).then(() => { S.lastFrameAt = Date.now(); }).catch(() => forceReconnect());
+}, 15000);
 function rpc(method, params = {}, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
     if (!S.ws || S.ws.readyState !== 1) return reject(new Error('gateway offline'));
@@ -2339,7 +2360,29 @@ async function openSession(row) {
     const d = await api(`/api/session-messages?id=${encodeURIComponent(row.id)}&limit=500&order=oldest&inline_images=false`);
     if (gen !== S.viewGen) return;
     stream.innerHTML = '';
-    replayReset(); for (const m of (d.messages || [])) replayMessage(m);
+    // One synthetic assistant row per TURN: live rendering stacks every call
+    // into one .tgrp and keeps one .think, so collapse history rows the same
+    // way before replaying (tool result rows follow their turn aggregate).
+    const merged = []; let agg = null; let toolRows = [];
+    const flush = () => { if (agg) { merged.push(agg); agg = null; }
+                          for (const t of toolRows) merged.push(t); toolRows = []; };
+    for (const m of (d.messages || [])) {
+      if (m.compacted) continue;
+      if (m.role === 'user') { flush(); merged.push(m); }
+      else if (m.role === 'assistant') {
+        if (!agg) agg = { role:'assistant', content:'', tool_calls:[], reasoning_content:'' };
+        const t = typeof m.content === 'string' ? m.content
+          : Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : '';
+        if (t) agg.content = t;                     // last non-empty text = the turn's answer
+        if (Array.isArray(m.tool_calls)) agg.tool_calls.push(...m.tool_calls.filter(c=>c&&c.function));
+        const th = m.reasoning_content || m.reasoning || '';
+        if (th) agg.reasoning_content += (agg.reasoning_content ? '\n' : '') + th;
+      }
+      else if (m.role === 'tool') { toolRows.push(m); }   // emitted AFTER the turn aggregate
+      // system rows: skip
+    }
+    flush();
+    replayReset(); for (const m of merged) replayMessage(m);
     if (!(d.messages||[]).length) renderEmpty();
     scrollDown();
     // Attach mid-turn (11-21): resume said 'working' — show the running state
@@ -3114,9 +3157,8 @@ setInterval(() => checkBuild(false), 300000);   // 5 min while a long-lived tab 
 function resumeRefresh() {
   if (document.visibilityState !== 'visible') return;
   checkBuild(true);
-  if (!S.ws || S.ws.readyState !== 1) {
-    S.wsGen++;               // invalidate any pending reconnect timer
-    connectWS();             // gateway.ready on the new socket reloads sessions + rehydrates
+  if (!S.ws || S.ws.readyState !== 1 || Date.now() - S.lastFrameAt > 45000) {
+    forceReconnect();        // stale/half-open socket: rebuild it (bumps wsGen, loads gateway.ready)
   } else {
     rehydrateActive();       // WS survived the tab-away; the runtime may not have (11-15)
   }

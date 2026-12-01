@@ -1078,3 +1078,36 @@ Ran `modelgate.py` against the live dashboard: 20/20 PASS. Verified boot labels/
 Fixed one real defect found by the gate: `gateway.ready` reconnect handler reset the effort selector to the model default despite `S.efforts[key]` holding the user's choice. It now restores the session's stored effort before reattach. Other early failures were harness artifacts: DB commit lag and `S.streaming` can stay true after the answer is already persisted, and mobile selector options paint over ~600ms — gate now polls DB truth and option sets.
 
 Files: `public/index.html`, `README.md`.
+
+## Stream stall + resume fidelity — client liveness & turn-grouped replay (2026-11-30, round 14, QWEN)
+
+Two defects, both proven on the live app before fixing (operator repro `stallrepro.py`):
+
+1. **Half-open browser→relay socket stall.** Rounds 11/11b fixed the relay→gateway hop and
+   the reattach wipe, but the browser→relay leg had no client liveness: a half-open socket
+   (mobile NAT timeout / network switch / frozen tab) keeps `readyState===1`, no `close`
+   fires, and `resumeRefresh`/the 60s watchdog only sent `session.resume` RPCs into the void
+   (repro: wsGen unchanged, one RPC stuck pending, no reconnect). Refresh was the only escape.
+   Fix: `S.lastFrameAt` stamped on every received frame; a 15s liveness interval sends
+   `rpc('gateway.ping',{},8000)` when frame age > 45s and `forceReconnect()` on timeout;
+   `resumeRefresh` also force-reconnects on stale frame age. `forceReconnect` nulls the old
+   socket handlers, rejects pending RPCs, bumps wsGen and builds a fresh socket. The relay
+   already forwards a browser-originated `gateway.ping` and returns `{ok:true}` (only its own
+   `hbN` ids are consumed) — no server.js change. Healthy idle sockets answer the ping (no
+   reconnect spam); actively-streaming turns keep lastFrameAt fresh (never disturbed).
+
+2. **Resume rendering fragmented.** Live stacks a turn's calls into ONE `.tgrp` + ONE `.think`;
+   replay rendered one group + one collapsed think PER ASSISTANT ROW (repro: live = 1 group /
+   1 open think / 1 bubble; after refresh = 3 groups / 2 collapsed thinks / 5 bubbles). Fix:
+   `openSession` merges each turn's assistant rows (between user rows) into one synthetic
+   assistant message — concatenated tool_calls, merged reasoning_content, last non-empty text —
+   with tool result rows emitted after the aggregate, then feeds `replayMessage` unchanged.
+   Result: one stacked `⚙ N tool calls` group + one thinking panel per turn, matching live and
+   honoring the tool-feed density mandate.
+
+Gate `stallgate14.py` 6/6 PASS: half-open force-reconnects (wsGen 1→3, ping healthy after);
+3-tool turn replays as 1 group / 3 tools / 1 think / 1 bubble; healthy idle no reconnect spam;
+live turn not disturbed; no page errors; probe sessions deleted. QWEN implemented via
+`dsh-stream-qwen` (STATUS=COMPLETE, STALL_R14, +48/−6, public/index.html only; voice code untouched).
+
+Files: `public/index.html`, `README.md`, `STALL-RESUME-FIX-BRIEF.md`.
