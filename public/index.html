@@ -496,6 +496,11 @@ function matchModel(m) {
   if (/qwen3[.-]?8-27b|qwen4exp/.test(m)) return 'qwen3.8-27b-local';
   return null;
 }
+// Single source of truth for the footer model tag: the picker's own option text.
+function modelLabel(pick) {
+  const o = $('modelSel')?.querySelector(`option[value="${pick}"]`);
+  return o ? o.textContent : '';
+}
 // Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24).
 // Highest compatible = max for all four = the default. Levels not listed here 400 on that route.
 const EFFORTS = {
@@ -931,7 +936,10 @@ async function loadSubagents() {
 function setSelectModel(pick, actual) {
   const sel = $('modelSel');
   let opt = sel.querySelector('option[data-actual]');
-  if (pick) { sel.value = pick; sel.title = 'Session model: ' + (actual || pick); }
+  if (pick) { sel.value = pick; sel.title = 'Session model: ' + (actual || pick);
+    // Every picker change repaints the footer tag — no active session means
+    // applySessionInfo never runs, so this is the only reliable place.
+    $('modelTag').textContent = modelLabel(pick) || pick; }
   if (!pick && actual) {
     if (!opt) { opt = document.createElement('option'); opt.dataset.actual = '1'; opt.disabled = true; sel.prepend(opt); }
     opt.value = '__other'; opt.textContent = '⚠ ' + short(actual) + ' → will switch';
@@ -988,9 +996,7 @@ function applySessionInfo(info) {
            S.efforts[ek] = eff; populateEffort(em, eff); } }
   if (!pick) return;                    // disallowed model: switched at send time
   S.pickModel = pick;                   // remembered choice follows the session we're looking at
-  const TAGS = { 'qwen3.8-27b-local': 'qwen3.8-27b (local)', 'z-ai/glm-5.3-flash': 'glm-5.3-flash',
-                 'qwen4-max': 'qwen4-max', 'deepseek-v4.1-flash-1017': 'deepseek-v4.1-flash-1017' };
-  $('modelTag').textContent = TAGS[pick] || pick;
+  $('modelTag').textContent = modelLabel(pick) || pick;
 }
 async function setModel(pick) {
   if (!MODELS[pick]) return;            // '__other' placeholder is not a model
@@ -2816,7 +2822,11 @@ async function send() {
   await settleLeaseFork();
 }
 async function loadModel() {
-  try { const m = await api('/api/model'); $('modelTag').textContent = short(m.model); } catch {}
+  // Footer tag must match the dropdown label exactly (user order). The backend
+  // reports the raw alias, so resolve it to the picker's own option text — no
+  // separate short-label map that can drift or be clobbered by a reconnect.
+  try { const m = await api('/api/model'); const pick = matchModel(m.model);
+    $('modelTag').textContent = (pick && modelLabel(pick)) || short(m.model); } catch {}
 }
 /* Local pick resolution ("Private Local Inference"): the proxy probes :8180 and
  * reports whether the CAST auto route is being served. Cached here for the

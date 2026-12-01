@@ -1111,3 +1111,15 @@ live turn not disturbed; no page errors; probe sessions deleted. QWEN implemente
 `dsh-stream-qwen` (STATUS=COMPLETE, STALL_R14, +48/−6, public/index.html only; voice code untouched).
 
 Files: `public/index.html`, `README.md`, `STALL-RESUME-FIX-BRIEF.md`.
+
+## Footer model tag matches dropdown label (2026-11-30, round 15)
+
+The sidebar footer next to "connected" showed the raw backend alias `qwen3.8-27b-local`
+because `loadModel()` (called on every gateway.ready, i.e. every reconnect) overwrote it
+with `short(m.model)`, and `applySessionInfo` used a separate short-label map. Fix: added
+`modelLabel(pick)` which reads the picker's own `<option>` text — single source of truth —
+and used it in both writers. `setSelectModel()` also repaints the tag because switching
+with no active session skips `applySessionInfo`. All four labels now match the dropdown
+exactly, including after reconnect. Gate `taggate.py` 7/7 PASS, no page errors.
+
+File: `public/index.html`.
