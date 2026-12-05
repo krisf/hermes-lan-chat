@@ -25,8 +25,6 @@
 'use strict';
 
 const http = require('node:http');
-const https = require('node:https');
-const net = require('node:net');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -757,7 +755,7 @@ function filterSearch(body, ids, comfyToo) {
 
 const PASSTHROUGH = {
   '/api/sessions': (u) => '/api/sessions' + (u.search || ''),
-  '/api/config': (u) => '/api/config' + (u.search || ''),   // voice picker reads/writes tts.* (deep-merge PUT, hot)
+  '/api/config': (u) => '/api/config' + (u.search || ''),
   '/api/search': (u) => '/api/sessions/search' + (u.search || ''),
   '/api/session-messages': (u) => `/api/sessions/${encodeURIComponent(u.searchParams.get('id') || '')}/messages?` + (() => {
     const q = new URLSearchParams(u.search); q.delete('id'); return q.toString();
@@ -766,18 +764,7 @@ const PASSTHROUGH = {
     (() => { const q = new URLSearchParams(u.search); q.delete('id'); const s = q.toString(); return s ? '?' + s : ''; })(),
   '/api/model': () => '/api/model/info',
   '/api/status': () => '/api/status',
-  '/api/audio/transcribe': () => '/api/audio/transcribe',
-  '/api/audio/speak': () => '/api/audio/speak',
-  '/api/audio/voice-config': () => '/api/audio/voice-config',
-  '/api/audio/stt-lease': () => '/api/audio/stt-lease',
-  '/api/audio/tts-lease': () => '/api/audio/tts-lease',
 };
-// Audio-family paths: big JSON bodies (WAV data URLs) and long upstream timeouts
-// (cold whisper loads inside stt-lease / transcribe can run tens of seconds).
-const AUDIO_PATHS = new Set(['/api/audio/transcribe', '/api/audio/speak', '/api/audio/stt-lease', '/api/audio/tts-lease']);
-// STT sidecar (faster-whisper CPU) — the gateway's bundled whisper is broken
-// on this box until its next restart (av 19 kwarg skew); TTS stays on gateway.
-const STT_URL = process.env.STT_URL || '';
 
 async function handleApi(req, res, u) {
   /* Debug/inspection endpoint: what the local pick resolves to right now. */
@@ -827,17 +814,8 @@ async function handleApi(req, res, u) {
       ok: true, proxy: 'hermes-lan-chat',
       backend: BACKEND, backend_reachable: !!sess,
       wants_login: !sess && (!USER || !PASS),
-      mic_url: process.env.MIC_URL || '',
-      public_url: process.env.PUBLIC_URL || '',
-      // secure_origin = the origin the CLIENT reaches us over (TLS socket, or
-      // X-Forwarded-Proto https when Caddy terminates a real LE cert);
-      // https_ready = the self-signed :8899 listener the mic-setup path needs.
-      // The watchdog asserts https_ready; browsers assert the real thing.
+      // secure_origin = origin the client reaches us over (TLS terminated by Caddy).
       secure_origin: !!(req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https'),
-      https_ready: !!(HTTPS_CERT && fs.existsSync(HTTPS_CERT)),
-      secure_port: HTTPS_PORT,
-      stt: STT_URL ? 'sidecar' : 'gateway',
-      voice_brain: await brainHealth(),
     });
   }
   if (u.pathname === '/api/login') {
@@ -855,38 +833,6 @@ async function handleApi(req, res, u) {
       }
     });
     return;
-  }
-  if (u.pathname === '/api/audio/transcribe' && STT_URL) {
-    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
-    readBody(req, 25e6).then((j) => {
-      fetch(STT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(j),
-        signal: AbortSignal.timeout(120000),
-      }).then(async (r) => {
-        const txt = await r.text();
-        res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(txt);
-      }).catch((e) => json(res, 502, { error: 'stt sidecar: ' + (e.message || e) }));
-    });
-    return;
-  }
-  if (u.pathname === '/api/metrics' && req.method === 'POST') {
-    // Voice-latency turn logs from the client (call turns + read-aloud). One JSON
-    // line per turn: console (docker logs) + /metrics/turns.jsonl (volume mount,
-    // declared in redeploy.sh). Never rejects for content reasons — metrics must
-    // never break the flow that reports them.
-    // readBody already JSON-parses (and swallows parse errors as {}) — use it directly.
-    let obj;
-    try { obj = await readBody(req, 8192); } catch (e) { return json(res, 200, { ok: 1 }); }
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Object.keys(obj).length) return json(res, 200, { ok: 1 });
-    obj.ts = new Date().toISOString();
-    obj.ip = req.socket.remoteAddress || '';
-    const line = JSON.stringify(obj).replace(/[\r\n]+/g, ' ');
-    console.log('[turn] ' + line);
-    fs.appendFile('/metrics/turns.jsonl', line + '\n', () => {});
-    return json(res, 200, { ok: 1 });
   }
   const map = PASSTHROUGH[u.pathname];
   if (!map) return json(res, 404, { error: 'unknown api path' });
@@ -946,14 +892,13 @@ async function handleApi(req, res, u) {
   const comfyToo = !isTailscaleHost(req); // comfy/contact-sheet hidden off-tailnet
   try {
     let sess = await ensureSession();
-    const isAudio = AUDIO_PATHS.has(u.pathname);
-    const fwdBody = (req.method === 'GET' || req.method === 'DELETE') ? undefined : await readBody(req, isAudio ? 25e6 : 1e6);
-    let r = await backendRequest(req.method, upstreamPath, fwdBody, sess.cookieHeader, isAudio ? 90000 : 20000);
+    const fwdBody = (req.method === 'GET' || req.method === 'DELETE') ? undefined : await readBody(req, 1e6);
+    let r = await backendRequest(req.method, upstreamPath, fwdBody, sess.cookieHeader, 20000);
     if ((r.status === 401 || r.status === 404) && USER && PASS && /session|auth/.test(r.body || '')) {
       // cookie aged out mid-day: re-login once, replay
       invalidateSession();
       sess = await ensureSession();
-      r = await backendRequest(req.method, upstreamPath, fwdBody, sess.cookieHeader, isAudio ? 90000 : 20000);
+      r = await backendRequest(req.method, upstreamPath, fwdBody, sess.cookieHeader, 20000);
     }
     let outBody = r.body;
     if (doFilter && r.status === 200) {
@@ -1114,71 +1059,6 @@ wss.on('connection', (browser) => {
   });
 });
 
-/* ---------------- voice WS bridge: browser <-> backend /api/audio/*-stream ---
- * Two-way voice calls stream TTS PCM over /api/audio/speak-stream (text deltas
- * in as the agent generates, sentence PCM out immediately) and, on backends
- * whose STT provider supports live sessions, /api/audio/transcribe-stream.
- * The backend WS endpoints require a single-use ?ticket= minted from the held
- * session cookie, so every browser upgrade mints a fresh one before dialing.
- * Frames are piped verbatim in both directions (binary PCM + JSON control).
- */
-const AUDIO_WS_PATHS = new Set(['/api/audio/speak-stream', '/api/audio/transcribe-stream']);
-const audioWss = new WebSocketServer({ noServer: true });
-
-async function mintAudioTicket() {
-  let sess = await ensureSession();
-  let r = await backendRequest('POST', '/api/auth/ws-ticket', {}, sess.cookieHeader);
-  if (r.status === 401 || r.status === 404) {
-    invalidateSession();
-    sess = await ensureSession();
-    r = await backendRequest('POST', '/api/auth/ws-ticket', {}, sess.cookieHeader);
-  }
-  if (r.status !== 200) throw new Error(`ws-ticket ${r.status}: ${r.body.slice(0, 120)}`);
-  const ticket = JSON.parse(r.body).ticket;
-  if (!ticket) throw new Error('ws-ticket response had no ticket');
-  return ticket;
-}
-
-function attachAudioUpgrade(req, socket, head, u) {
-  console.log('[audio-bridge] upgrade', u.pathname, 'from', req.socket.remoteAddress);
-  audioWss.handleUpgrade(req, socket, head, (browser) => {
-    console.log('[audio-bridge] browser accepted', u.pathname);
-    let backend = null;
-    let queue = [];   // browser frames sent before the backend socket is open (ticket mint is async!)
-    const fwd = (data, isBinary) => {
-      if (backend && backend.readyState === WebSocket.OPEN) backend.send(data, { binary: isBinary });
-      else if (backend === null || backend.readyState === WebSocket.CONNECTING) { if (queue.length < 512) queue.push([data, isBinary]); }
-    };
-    mintAudioTicket().then((ticket) => {
-      console.log('[audio-bridge] ticket minted len=' + String(ticket).length);
-      if (browser.readyState !== WebSocket.OPEN) return;
-      const qs = new URLSearchParams({ ticket });
-      const profile = u.searchParams.get('profile');
-      if (profile) qs.set('profile', profile);
-      backend = new WebSocket(`${BACKEND.replace(/^http/, 'ws')}${u.pathname}?${qs}`, {
-        headers: { host: BACKEND_HOST },
-        handshakeTimeout: 15000,
-      });
-      backend.on('open', () => { console.log('[audio-bridge] backend open'); for (const q of queue.splice(0)) backend.send(q[0], { binary: q[1] }); });
-      backend.on('message', (buf, isBinary) => {
-        if (browser.readyState === WebSocket.OPEN) browser.send(buf, { binary: isBinary });
-      });
-      backend.on('close', (code, reason) => {
-        if (browser.readyState === WebSocket.OPEN) {
-          try { browser.close(code >= 1000 && code < 5000 ? code : 1011, (reason || Buffer.from('')).toString()); } catch (_) {}
-        }
-      });
-      backend.on('error', (e) => console.log('[audio-bridge] backend error', e.message));
-    }).catch((e) => {
-      console.log('[audio-bridge] ticket mint failed:', e.message);
-      try { browser.close(4400, String(e && e.message || e).slice(0, 80)); } catch (_) {}
-    });
-    browser.on('message', fwd);
-    browser.on('close', () => { if (backend) { try { backend.close(); } catch (_) {} } });
-    browser.on('error', () => {});
-  });
-}
-
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
@@ -1187,107 +1067,7 @@ setInterval(() => {
   }
 }, 30000);
 
-/* ---------------- voice brain bridge: browser <-> host voice_brain.py -------
- * The brain (ws://172.17.0.1:8322 — host CPU sidecar) owns turn taking during
- * calls: Silero VAD, streaming zipformer partials, Smart-Turn semantic
- * endpointing, and whisper finals. Frames pipe verbatim both ways; no gateway
- * ticket needed (the chat gate already authenticated this browser, and the
- * brain binds the docker bridge only). If the brain is down the browser falls
- * back to its classic local VAD loop — a missing brain must never kill calls.
- */
-const BRAIN_WS = process.env.BRAIN_WS || 'ws://172.17.0.1:8322';
-const brainWss = new WebSocketServer({ noServer: true });
-
-/* Cached liveness ping so /api/health (and the watchdog) can report the brain
- * without hammering it; 800 ms budget, 3 s cache. Null = brain down, and the
- * browser call layer degrades to its classic endpoint loop. */
-const BRAIN_HEALTH_URL = process.env.BRAIN_HEALTH || 'http://172.17.0.1:8322/health';
-let brainCache = { at: 0, val: null };
-function brainHealth() {
-  if (Date.now() - brainCache.at < 3000) return Promise.resolve(brainCache.val);
-  return new Promise((resolve) => {
-    const t0 = Date.now();
-    const req = http.get(BRAIN_HEALTH_URL, { timeout: 800 }, (r) => {
-      let b = '';
-      r.on('data', (c) => { b += c; if (b.length > 65536) req.destroy(); });
-      r.on('end', () => {
-        let v = null;
-        if (r.statusCode === 200) { try { const j = JSON.parse(b); v = { up: !!j.ok, engines: j.engines || {}, ms: Date.now() - t0 }; } catch (_) {} }
-        brainCache = { at: Date.now(), val: v };
-        resolve(v);
-      });
-    });
-    req.on('error', () => { brainCache = { at: Date.now(), val: null }; resolve(null); });
-    req.on('timeout', () => { req.destroy(); brainCache = { at: Date.now(), val: null }; resolve(null); });
-  });
-}
-
-function attachBrainUpgrade(req, socket, head) {
-  brainWss.handleUpgrade(req, socket, head, (browser) => {
-    const backend = new WebSocket(BRAIN_WS, { handshakeTimeout: 8000, maxPayload: 4 * 1024 * 1024 });
-    const queue = [];
-    backend.on('open', () => { for (const q of queue.splice(0)) backend.send(q[0], { binary: q[1] }); });
-    backend.on('message', (buf, isBinary) => { if (browser.readyState === WebSocket.OPEN) browser.send(buf, { binary: isBinary }); });
-    backend.on('close', () => { try { browser.close(1011, 'brain closed'); } catch (_) {} });
-    backend.on('error', () => { try { browser.close(4502, 'brain down'); } catch (_) {} });
-    browser.on('message', (data, isBinary) => {
-      if (backend.readyState === WebSocket.OPEN) backend.send(data, { binary: isBinary });
-      else if (backend.readyState === WebSocket.CONNECTING && queue.length < 512) queue.push([data, isBinary]);
-    });
-    browser.on('close', () => { try { backend.close(); } catch (_) {} });
-    browser.on('error', () => {});
-  });
-}
-
 /* ---------------- static UI ---------------- */
-
-/* ---------------- mic setup (secure-context helper) ----------------
- * Browsers only grant getUserMedia over https (or localhost). Plain http on a
- * LAN IP therefore kills the mic on every phone. When a cert is mounted we
- * also serve https (:8899); this page walks the user through trusting the
- * self-signed cert once per device, and hands out the cert file itself.
- */
-const HTTPS_CERT = process.env.HTTPS_CERT || '';
-const HTTPS_KEY = process.env.HTTPS_KEY || '';
-const HTTPS_PORT = parseInt(process.env.HTTPS_PORT || '8899', 10);
-const MIC_SETUP_HTML = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hermes Chat — enable the mic</title><style>
-:root{color-scheme:dark}body{margin:0;background:#0b0e14;color:#e6e9ef;font:15px/1.6 system-ui,sans-serif}
-.wrap{max-width:640px;margin:0 auto;padding:28px 20px 60px}h1{font-size:20px}h2{font-size:15px;margin:26px 0 6px;color:#9fb4d8}
-code{background:#161d29;border-radius:5px;padding:2px 6px;font-size:13px}
-a.btn{display:inline-block;background:#4c7dff;color:#fff;text-decoration:none;border-radius:9px;padding:10px 18px;font-weight:650;margin:8px 8px 0 0}
-a.alt{background:#1b2432;color:#9fb4d8}.note{color:#8b93a7;font-size:13px}
-.ok{color:#3fb37f}.bad{color:#e06868}</style></head><body><div class="wrap">
-<h1>🎙️ Voice calls need HTTPS (once per device)</h1>
-<h2 style="margin-top:14px">Recommended: use the domain</h2>
-<p><a class="btn" href="https://chat.krisforbes.ca">Open https://chat.krisforbes.ca</a></p>
-<p class="note">Real Let's Encrypt certificate — nothing to install, mic works instantly on every phone, at home or away. Bookmark that address and this page is history.</p>
-<h2>Alternative: LAN address + self-signed cert</h2>
-<p class="note">Phones only hand the microphone to a page served over a secure origin.
-Open the chat over <code>https</code> on port <b>8899</b> and trust this site's certificate once — after that the 📞 call button works everywhere you reach the chat from.</p>
-<h2>0. Try it directly</h2>
-<p><a class="btn" id="try" href="#">Open https://this-host:8899</a></p>
-<h2>1. Install the certificate (if step 0 shows a warning)</h2>
-<p><a class="btn alt" href="/cert.pem">⬇ Download certificate</a>
-<span class="note">file <code>hermes-lan-chat-CA.pem</code> — safe to keep on the phone</span></p>
-<h2>📱 iPhone</h2>
-<p>1. Tap <b>Download certificate</b> above → <b>Allow</b> when offered a profile download.<br>
-2. <b>Settings → Profile Downloaded → Install</b> (top-right).<br>
-3. <b>Settings → General → About → Certificate Trust Settings</b> → switch <b>Hermes LAN Chat</b> fully on.<br>
-4. Reopen the https link. Chrome/Safari on the phone can also use a passcode-only <i>per-site</i> bypass by tapping <b>Show Details → visit this website</b> on the warning page (Safari only, iOS 16+).</p>
-<h2>🤖 Android</h2>
-<p>1. Download the certificate to the device.<br>
-2. <b>Settings → Security → More security settings (or Encryption &amp; credentials) → Install a certificate → CA certificate</b> → pick the file → name it <code>Hermes</code>.<br>
-3. Accept the warning, reopen the https link.<br>
-<span class="note">Chrome: a one-off “Advanced → Continue” on the warning page also works but must be repeated after restarts; installing the CA is the permanent fix.</span></p>
-<h2>💻 Laptop</h2>
-<p>Chrome/Edge: on the warning page type <code>thisisunsafe</code> (no dialog needed), or install the cert into the OS trust store. Firefox: Settings → Privacy → Certificates → Import.</p>
-<p class="note" style="margin-top:30px">Current page: <span id="loc"></span></p>
-<script>
-document.getElementById('try').href = 'https://' + location.hostname + ':8899';
-document.getElementById('loc').textContent = location.href;
-</script></div></body></html>`;
 
 // Build fingerprint: hash of the served index.html. The UI polls /api/version and
 // auto-reloads when it changes — Chrome/Edge resurrect tabs from memory, so a fresh
@@ -1316,19 +1096,6 @@ async function appHandler(req, res) {
     return res.end(JSON.stringify({ build: BUILD, ok: true }));
   }
   if (u.pathname.startsWith('/api/')) return handleApi(req, res, u);
-  if (u.pathname === '/mic-setup') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end(MIC_SETUP_HTML);
-  }
-  if (u.pathname === '/cert.pem') {
-    if (!HTTPS_CERT || !fs.existsSync(HTTPS_CERT)) { res.writeHead(404); return res.end('no cert configured'); }
-    res.writeHead(200, {
-      'Content-Type': 'application/x-pem-file',
-      'Content-Disposition': 'attachment; filename="hermes-lan-chat-CA.pem"',
-      'Cache-Control': 'no-store',
-    });
-    return res.end(fs.readFileSync(HTTPS_CERT));
-  }
   const VENDOR = {
     '/vendor/marked.min.js':   ['marked/marked.min.js', 'application/javascript'],
     '/vendor/highlight.min.js': ['@highlightjs/cdn-assets/highlight.min.js', 'application/javascript'],
@@ -1365,7 +1132,7 @@ function attachUpgrade(srv) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy(); return;
     }
-    if (u.pathname !== '/ws' && u.pathname !== '/api/voice' && !AUDIO_WS_PATHS.has(u.pathname)) { socket.destroy(); return; }
+    if (u.pathname !== '/ws') { socket.destroy(); return; }
     if (!gateCookieOk(req) && lockFor(req)) {
       socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: ' + lockFor(req) + '\r\nConnection: close\r\n\r\n');
       socket.destroy(); return;
@@ -1374,9 +1141,7 @@ function attachUpgrade(srv) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Hermes Chat"\r\nConnection: close\r\n\r\n');
       socket.destroy(); return;
     }
-    if (u.pathname === '/ws') { wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req)); return; }
-    if (u.pathname === '/api/voice') { attachBrainUpgrade(req, socket, head); return; }
-    attachAudioUpgrade(req, socket, head, u);
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });
 }
 
@@ -1388,58 +1153,3 @@ server.listen(PORT, HOST, () => {
     () => console.log('backend session established'),
     (e) => console.error('backend login failed:', e.message));
 });
-
-// Optional TLS listener: browsers only grant microphone access to secure origins,
-// so when certs are mounted we also serve https (self-signed LAN fallback; see
-// the /mic-setup page). Env: HTTPS_CERT, HTTPS_KEY, HTTPS_PORT (default 8899).
-try {
-  if (HTTPS_CERT && HTTPS_KEY && fs.existsSync(HTTPS_CERT) && fs.existsSync(HTTPS_KEY)) {
-    // Internal TLS listener on loopback; the public port runs a sniffing front.
-    const tls = https.createServer({ cert: fs.readFileSync(HTTPS_CERT), key: fs.readFileSync(HTTPS_KEY) }, appHandler);
-    attachUpgrade(tls);
-    tls.listen(0, '127.0.0.1', () => {
-      const tlsPort = tls.address().port;
-      // Front listener on HTTPS_PORT sniffs the first packet: TLS records are
-      // piped to the internal https server; plaintext HTTP gets a 301 to the
-      // same path on https instead of the silent socket-drop browsers render
-      // as ERR_EMPTY_RESPONSE (Chrome auto-prefixes typed "host:8899" with
-      // http://, which used to dead-end here).
-      const front = net.createServer((socket) => {
-        socket.setTimeout(5000, () => socket.destroy()); // pre-protocol laggards
-        socket.once('data', (chunk) => {
-          socket.setTimeout(0);
-          const isTls = chunk.length >= 3 && chunk[0] === 0x16 && chunk[1] === 0x03;
-          if (!isTls) {
-            let buf = Buffer.alloc(0);
-            const respond = () => {
-              const text = buf.toString('latin1');
-              const hostM = text.match(/^Host: *([^\r\n/:]+)/im);
-              const pathM = text.match(/^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) (\S+)/);
-              if (!hostM) { socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); return; }
-              const loc = `https://${hostM[1]}:${HTTPS_PORT}${(pathM && pathM[1]) || '/'}`;
-              const body = `Moved to ${loc}\n`;
-              socket.end('HTTP/1.1 301 Moved Permanently\r\n' +
-                `Location: ${loc}\r\nContent-Type: text/plain\r\n` +
-                `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n` + body);
-            };
-            const onData = (c) => {
-              buf = Buffer.concat([buf, c]);
-              if (buf.includes('\r\n\r\n') || buf.length > 4096) { socket.removeListener('data', onData); respond(); }
-            };
-            socket.on('data', onData);
-            onData(chunk); // the whole request often fits in this first packet
-            return;
-          }
-          const up = net.connect(tlsPort, '127.0.0.1');
-          socket.pipe(up); up.pipe(socket);
-          socket.unshift(chunk);
-          const drop = () => { socket.destroy(); up.destroy(); };
-          socket.on('error', drop); up.on('error', drop);
-          socket.on('close', drop); up.on('close', drop);
-        });
-      });
-      front.on('error', (e) => console.error('https front listener error:', e.message));
-      front.listen(HTTPS_PORT, HOST, () => console.log(`hermes-lan-chat HTTPS listening on ${HOST}:${HTTPS_PORT} (http:// on this port 301s to https)`));
-    });
-  }
-} catch (e) { console.error('https listener failed:', e.message); }

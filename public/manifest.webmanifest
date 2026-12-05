@@ -2,7 +2,7 @@
   "id": "hermes-chat",
   "name": "Hermes Chat",
   "short_name": "Hermes",
-  "description": "Voice calls and chat with your own Hermes agent — LAN and remote.",
+  "description": "Chat with your own Hermes agent — LAN and remote.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -17,8 +17,5 @@
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ],
-  "shortcuts": [
-    { "name": "Voice call", "short_name": "Call", "url": "/?call=1", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
   ]
 }

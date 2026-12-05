@@ -1123,3 +1123,35 @@ with no active session skips `applySessionInfo`. All four labels now match the d
 exactly, including after reconnect. Gate `taggate.py` 7/7 PASS, no page errors.
 
 File: `public/index.html`.
+
+## Voice removed end-to-end from the web app (2026-12-05)
+
+Android was classifying the PWA as a media app because the shell shipped mic/call
+UI, speech synthesis, an audio bridge, an HTTPS mic listener and a "Voice call"
+launcher shortcut. All of it is gone from the app:
+
+- `public/index.html`: ~1,200 lines of mic/TTS/STT/call UI and JS deleted; `toast()`
+  and the think-button helpers were preserved (ordinary chat uses both).
+- `server.js`: audio REST/WS bridges, voice-brain bridge, `/mic-setup` + `/cert.pem`,
+  the `:8899` TLS front and all voice health fields removed. `/api/health` now
+  reports only `ok / backend_reachable / secure_origin`; the REST proxy is text-only.
+- `redeploy.sh`: text-only contract (`:8898`, `/data`, health). Its env-preservation
+  step drops `MIC_URL / STT_URL / HTTPS_* / BRAIN_*`; credentials, BACKEND and VAPID
+  survive. Banner is `CHAT CONTRACT OK`, not `VOICE CONTRACT OK`.
+- `~/.hermes/scripts/lan-chat-watch.py`: proxy-only leg; stale voice legs are
+  pruned from its state file, so it no longer heals STT/TTS/brain for a removed feature.
+- `public/manifest.webmanifest`: description no longer advertises voice calls and
+  the `/?call=1` shortcut is gone. `public/sw.js` comment updated.
+
+Host units `hermes-stt`, `hermes-tts-qwen3`, `hermes-voice` are deliberately NOT
+stopped — they live outside this app and may serve other consumers; they are simply
+no longer watched/healed by the chat watchdog.
+
+Gate `textonly_gate.py` 11/11 PASS: no voice ids/glyphs/speak buttons, no
+`getUserMedia / AudioContext / mediaSession / speechSynthesis / new Audio` in the
+served shell, no voice shortcut, `/mic-setup` + audio route gone, `:8899`
+unpublished, health clean; a text turn still streams, model switch/footer label
+still match, PWA/push and mobile composer fit intact, zero page errors. Probe
+sessions deleted: the gateway now requires a revision fence for session deletion
+(`request_id` + `expected_revision/expected_generation`), otherwise it answers 409
+`client_upgrade_required`.

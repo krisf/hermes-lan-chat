@@ -127,47 +127,8 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
 .copyone{margin-left:auto;opacity:0}
 .msg:hover .copyone{opacity:1}
 .copyone.done{opacity:1;color:#3fb950;border-color:#3fb950}
-.speakone{margin-left:8px;opacity:0}
-.msg:hover .speakone{opacity:1}
-.speakone.busy{opacity:1;color:#3fb950;border-color:#3fb950}
-@media (pointer:coarse){.speakone{opacity:.85}}
 .cwrap{position:relative}
 .iconbtn.rec{color:#ff7b7b;border-color:#e5484d}
-#voiceLayer{position:absolute;inset:0;z-index:30;border-radius:14px;background:linear-gradient(165deg,rgba(28,33,40,.97),rgba(13,17,23,.99));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:14px 12px}
-#voiceLayer[hidden]{display:none}
-.vorb{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#ff8a8a,#e5484d);display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;animation:vulse 1.5s infinite}
-@keyframes vulse{0%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}70%{box-shadow:0 0 0 20px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
-#voiceLive{min-height:19px;font-size:13.5px;color:var(--muted);text-align:center;max-width:92%;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-#voiceWave{width:92%;height:44px;opacity:.95}
-.voctrls{display:flex;align-items:center;gap:10px}
-.vpill{border:1px solid var(--border);background:var(--bg);color:var(--muted);border-radius:999px;padding:9px 18px;font-size:13px;cursor:pointer;touch-action:manipulation}
-#voiceCancel{padding:9px 13px}
-#voiceDone{background:linear-gradient(135deg,var(--accent),var(--accent2));border:0;color:#fff;font-weight:650;padding:9px 22px}
-#voiceAuto{font-size:11px;padding:7px 12px;color:var(--faint)}
-#voiceAuto.on{color:#3fb950;border-color:#3fb950}
-/* ---- call mode (two-way voice) ---- */
-#callLayer{position:fixed;inset:0;z-index:90;background:radial-gradient(130% 100% at 50% 0%,rgba(23,29,41,.98),rgba(9,12,20,.99));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 16px}
-#callLayer[hidden]{display:none}
-#callStatus{font-size:16.5px;font-weight:650;color:var(--ink)}
-#callRing{width:148px;height:148px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--border);transition:border-color .25s}
-#callDot{width:88px;height:88px;border-radius:50%;background:var(--panel2);transform:scale(calc(1 + var(--lvl,0)*.20));transition:background .25s}
-#callLayer[data-st=listen] #callRing{border-color:#f0546d}
-#callLayer[data-st=listen] #callDot{background:#f0546d}
-#callLayer[data-st=transcribe] #callDot{background:var(--accent)}
-#callLayer[data-st=think] #callRing{border-color:var(--accent)}
-#callLayer[data-st=think] #callDot{background:var(--accent);animation:cpulse 1s infinite}
-#callLayer[data-st=speak] #callRing{border-color:#3fb950}
-#callLayer[data-st=speak] #callDot{background:#3fb950}
-#callLayer[data-st=muted] #callDot{background:var(--border)}
-@keyframes cpulse{0%{box-shadow:0 0 0 0 rgba(122,162,255,.4)}70%{box-shadow:0 0 0 24px rgba(122,162,255,0)}100%{box-shadow:0 0 0 0 rgba(122,162,255,0)}}
-#callTranscript{width:min(430px,94vw);max-height:30vh;overflow:auto;font-size:13.5px;color:var(--muted);text-align:center;display:flex;flex-direction:column;gap:6px}
-#callTranscript .cl.you{color:var(--ink)}
-#callTranscript .cl.sys{color:var(--faint);font-size:12px}
-.callctrls{display:flex;gap:16px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px}
-.callctrls button{width:64px;height:64px;border-radius:50%;border:1px solid var(--border);background:var(--panel);color:var(--ink);font-size:22px}
-.callctrls button.off{opacity:.45}
-#callEnd{background:linear-gradient(135deg,#f0546d,#c2334f)!important;border:0!important;color:#fff!important;font-size:14px!important;font-weight:700}
-#callHint{font-size:12px;color:var(--faint);text-align:center}
 .body code{font:12.8px var(--mono);background:rgba(122,162,255,.1);padding:1.5px 5px;border-radius:5px}
 .body pre code{background:none;padding:0}
 .body table{border-collapse:collapse;font-size:13px}
@@ -304,10 +265,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   .msg{padding:0 12px;margin-bottom:14px}
   .composer{padding:8px 10px calc(12px + env(safe-area-inset-bottom))}
   @media (display-mode: standalone) {
-    /* installed app: keep topbar and call UI clear of notches/gesture bars */
+    /* installed app: keep topbar clear of notches/gesture bars */
     body{padding-top:env(safe-area-inset-top)}
-    #callLayer{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
-    #voicePop{top:calc(52px + env(safe-area-inset-top))}
   }
   textarea{font-size:16px}               /* >=16px stops iOS focus-zoom */
   .iconbtn{min-height:38px}
@@ -355,8 +314,6 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     </select></div>
     <div class="effortpick" title="Reasoning effort — highest compatible is the default"><select id="effortSel"></select></div>
     <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
-    <button class="iconbtn" id="btnSpeak" title="Auto-speak replies">🔊</button>
-    <button class="iconbtn" id="btnVoice" title="Voice settings" style="display:none">🎛️</button>
     <button class="iconbtn" id="btnBell" title="Reply-ready notifications">🔔</button>
     <button class="iconbtn" id="btnInstall" title="Install Hermes as an app" style="display:none">📲</button>
     <div id="bellPop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:240px;max-width:320px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
@@ -373,17 +330,6 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
       <span style="flex:1">📲 Install this app: tap <b>Share ⬆︎</b> → <b>Add to Home Screen</b> — full-screen, and iOS allows notifications.</span>
       <button class="iconbtn" id="iosBannerX" aria-label="dismiss">✕</button>
     </div>
-    <div id="voicePop" hidden style="position:fixed;right:12px;top:52px;z-index:70;background:var(--card,#1c1c22);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;min-width:200px;box-shadow:0 8px 30px rgba(0,0,0,.45)">
-      <div style="font-size:12px;opacity:.7;margin-bottom:6px">Voice (text→speech)</div>
-      <select id="voiceSel" style="width:100%;background:var(--bg,#111);color:inherit;border:1px solid var(--border,#333);border-radius:6px;padding:4px"></select>
-      <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:8px;cursor:pointer">
-        <input type="checkbox" id="brainTog" style="accent-color:var(--accent,#7aa2ff)"> Fast turn-taking brain (calls)
-      </label>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="iconbtn" id="voiceTest" style="flex:1">▶ test</button>
-        <button class="iconbtn" id="voiceClose" style="flex:1">close</button>
-      </div>
-    </div>
     <button class="iconbtn" id="btnRename" style="display:none" title="Rename">✎<span class="btxt">&nbsp;rename</span></button>
     <button class="iconbtn" id="btnPin" style="display:none" title="Pin / unpin">📌</button>
     <button class="iconbtn danger" id="btnDel" style="display:none" title="Delete session">🗑</button>
@@ -393,23 +339,10 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   <div class="tray" id="tray"></div>
   <div class="composer">
     <div class="cwrap">
-      <div id="voiceLayer" hidden>
-        <div class="vorb">🎙️</div>
-        <div id="voiceLive">Listening…</div>
-        <canvas id="voiceWave"></canvas>
-        <div class="voctrls">
-          <button class="vpill" id="voiceCancel" title="Discard">✕</button>
-          <button class="vpill" id="voiceDone" title="Stop and use transcript">✓ Done</button>
-          <button class="vpill" id="voiceAuto" title="Send automatically after dictation">auto-send</button>
-          <button class="vpill" id="voiceHF" title="Hands-free voice chat: listens again after each spoken reply">hands-free</button>
-        </div>
-      </div>
       <div id="attachRow"></div>
       <textarea id="input" rows="1" placeholder="Message Hermes…  (Enter to send, 📎 attach or Ctrl+V)"></textarea>
       <div class="cbar">
         <span class="hint" id="turnHint"></span>
-        <button class="iconbtn" id="btnMic" title="Voice input — talk to Hermes">🎙️</button>
-        <button class="iconbtn" id="btnCall" title="Voice call — two-way talk with Hermes (needs https)">📞</button>
         <div id="attachWrap">
           <button class="iconbtn" id="btnAttach" title="Attach photo or file">📎</button>
           <div id="attachMenu" hidden>
@@ -425,19 +358,6 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         <button class="sendbtn" id="btnSend" disabled title="Send">➤</button>
       </div>
     </div>
-  </div>
-  <div id="callLayer" hidden data-st="warm">
-    <div id="callStatus">Warming up…</div>
-    <div id="callRing"><div id="callDot"></div></div>
-    <div id="callTranscript"></div>
-    <div class="callctrls">
-      <button id="callMute" title="Mute microphone">🎙️</button>
-      <button id="callThink" title="Fast mode: thinking off for lowest latency (tap for deeper reasoning)">⚡</button>
-      <button id="callPtt" title="Push to talk — hold (or Space), release to send">⏺</button>
-      <button id="callEnd" title="End the call">End</button>
-      <button id="callSpk" title="Speak replies on/off">🔊</button>
-    </div>
-    <div id="callHint">Barge-in built in — talk while Hermes speaks and it stops.</div>
   </div>
 </main>
 
@@ -567,8 +487,6 @@ async function copyText(txt, btn) {
 stream.addEventListener('click', (e) => {
   const cb = e.target.closest('.copybtn');
   if (cb) { const pre = cb.parentElement.querySelector('pre'); if (pre) copyText(pre.innerText, cb); return; }
-  const sp = e.target.closest('.speakone');
-  if (sp) { const nd = sp.closest('.msg'); speakText(nd._raw || '', sp); return; }
   const cm = e.target.closest('.copyone');
   if (cm) {
     const body = cm.closest('.bubble').querySelector('.body');
@@ -655,7 +573,7 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
-    paintThinkBtn(); loadSessions(); loadModel(); loadMicHint(); personaStaleGuard(); refreshLive(); refreshLocalAuto();
+    paintThinkBtn(); loadSessions(); loadModel(); refreshLive(); refreshLocalAuto();
     { const ek = S.active && S.active.key, em = $('modelSel').value;
       // Reconnect must restore THIS session's effort, not reset it to the model default.
       populateEffort(em, (ek && S.efforts[ek]) || effortCat(em).def); }
@@ -736,7 +654,6 @@ function msgNode(role, text) {
     <div class="bubble"><div class="who">${role === 'user' ? 'You' : 'Hermes'}</div>
     <div class="body"></div><div class="tools"></div></div>`;
   const who = wrap.querySelector('.who');
-  if (role === 'assistant') { const sp = document.createElement('button'); sp.className = 'speakone'; sp.title = 'Read aloud'; sp.textContent = '🔊'; who.appendChild(sp); }
   const cp = document.createElement('button'); cp.className = 'copyone'; cp.title = 'Copy message'; cp.textContent = '⧉ copy'; who.appendChild(cp);
   wrap._raw = text || '';
   const body = wrap.querySelector('.body');
@@ -746,7 +663,6 @@ function msgNode(role, text) {
 }
 function appendDelta(t, row) {
   if (!t) return;
-  callFeed(t, row);
   if (!S.liveMsg) startAssistant();
   S.liveMsg.raw = (S.liveMsg.raw || '') + t;
   if (nearBottom()) { renderAssistant(); scrollDown(); } else renderAssistant();
@@ -771,9 +687,6 @@ function finishStream(silent, row) {
     const th = S.liveMsg.node.querySelector('.think');
     if (th) { th.open = false; const t = (S.liveMsg.think || '').length;
       th.querySelector('summary').innerHTML = '💭 thought process <span style="color:var(--faint)">' + (t ? t + ' chars' : 'empty') + '</span>'; }
-    if (CALL) { if (!(CALL.row && row != null && String(row) !== String(CALL.row))) callTurnDone(!!silent, S.liveMsg.raw || ''); }
-    else if (S.liveMsg.raw && !silent && (S.autoSpeak || vHf)) speakText(S.liveMsg.raw, S.liveMsg.node.querySelector('.speakone'));
-    else if (vHf && !silent) hfResume();
     S.liveMsg = null;
   }
 }
@@ -1055,7 +968,6 @@ function applyEffortDefault(model) {
 $('effortSel').onchange = () => setEffort($('effortSel').value);
 
 /* ============================ thinking stream toggle ============================ */
-/* ================= VOICE (mic in / TTS out) ================= */
 function toast(msg, ms = 3400) {
   let t = document.getElementById('gcToast');
   if (!t) { t = document.createElement('div'); t.id = 'gcToast'; t.className = 'toast'; document.body.appendChild(t); }
@@ -1064,1128 +976,6 @@ function toast(msg, ms = 3400) {
   clearTimeout(t._tm);
   t._tm = setTimeout(() => t.classList.remove('on'), ms);
 }
-const SRc = window.SpeechRecognition || window.webkitSpeechRecognition || null;
-let V = null, speakCur = null, vCtx = null, vAn = null, vRaf = 0, vData = null;
-const vPref = (k, d) => { const st = localStorage.getItem('hc_' + k); return st === null ? d : st === '1'; };
-let vHf = vPref('vhf', false), vHfTimer = 0;
-function hfResume() {
-  if (!vHf || V || document.hidden || CALL) return;
-  clearTimeout(vHfTimer);
-  vHfTimer = setTimeout(() => { if (vHf && !V && !document.hidden && navigator.onLine) startVoice(); }, 550);
-}
-function loadMicHint() {
-  fetch('/api/health').then((r) => r.json()).then((j) => { if (j && j.mic_url) S.micHint = j.mic_url; if (j && j.public_url) S.publicUrl = j.public_url; }).catch(() => {});
-}
-function blobToDataUrl(b) { return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); }); }
-async function vPost(path, obj) {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
-  return j;
-}
-function stopSpeak() {
-  if (!speakCur) return;
-  const s = speakCur; speakCur = null;
-  if (s.btn) { s.btn.textContent = '🔊'; s.btn.classList.remove('busy'); }
-  if (s.ws) { try { s.ws.send(JSON.stringify({ stop: true })); s.ws.onclose = null; s.ws.onmessage = null; s.ws.close(); } catch (e) {} }
-  if (s.a) { try { s.a.pause(); } catch (e) {} }
-  for (const n of (s.srcs || [])) { try { n.stop(); } catch (e) {} }
-  if (s.batchId) s.batchId++;                       // invalidate an in-flight batch speak
-}
-function speechPrep(md) {
-  if (!md) return '';
-  let t = String(md)
-    .replace(/```[\s\S]*?```/g, ' code block omitted. ')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/\*\*([^]*?)\*\*/g, '$1')
-    .replace(/\s+/g, ' ').trim();
-  if (t.length > 4200) t = t.slice(0, 4000) + ' …truncated.';
-  return t;
-}
-/* Streaming read-aloud (chat mode): speak-stream WS — the SAME bridge call mode
- * uses — so the FIRST sentence starts playing while TTS still synthesizes the
- * rest (batch /api/audio/speak waited for the whole file: ~4s wasted per reply).
- * If the WS path fails before any audio rolls, fall back to the batch POST. */
-let speakGen = 0;
-function speakCtx() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!speakCtx.c || speakCtx.c.state === 'closed') speakCtx.c = new AC();
-  if (speakCtx.c.state === 'suspended') speakCtx.c.resume().catch(() => {});
-  return speakCtx.c;
-}
-function speakBatch(text, s) {                      /* fallback: whole reply, one file */
-  const bid = s.batchId = (s.batchId || 0) + 1;
-  vPost('/api/audio/speak', { text }).then((j) => {
-    if (speakCur !== s || s.batchId !== bid) return;
-    if (!j.ok || !j.data_url) throw new Error('no audio');
-    const a = new Audio(j.data_url); s.a = a;
-    if (s.btn) { s.btn.textContent = '■'; s.btn.classList.remove('busy'); }
-    a.onended = () => { if (speakCur === s) { stopSpeak(); hfResume(); } };
-    a.onerror = () => { if (speakCur === s) { stopSpeak(); toast('Playback failed'); hfResume(); } };
-    return a.play();
-  }).catch(() => { if (speakCur === s) { stopSpeak(); toast('Voice reply failed'); hfResume(); } });
-}
-function speakFeed(s, ab) {
-  const ctx = speakCtx();
-  let bytes = new Uint8Array(ab);
-  if (s.carry) { const j = new Uint8Array(s.carry.length + bytes.length); j.set(s.carry); j.set(bytes, s.carry.length); bytes = j; s.carry = null; }
-  const usable = bytes.length - (bytes.length % 2);
-  if (bytes.length !== usable) s.carry = bytes.slice(usable);
-  if (!usable) return;
-  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, usable / 2);
-  const buf = ctx.createBuffer(1, pcm.length, s.rate);
-  const ch = buf.getChannelData(0);
-  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
-  const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination);
-  const at = Math.max(ctx.currentTime + 0.03, s.next);
-  try { src.start(at); } catch (e) { return; }
-  s.next = at + buf.duration; s.srcs.add(src);
-  if (!s.started) { s.started = true; s.ttfb = performance.now() - s.t0; if (s.btn) { s.btn.textContent = '■'; s.btn.classList.remove('busy'); } }
-  src.onended = () => {
-    s.srcs.delete(src);
-    if (!s.srcs.size && s.endRecv && speakCur === s) {
-      stopSpeak(); hfResume();
-      fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(
-        { t: 'speak', chars: s.chars, ttfb_ms: Math.round(s.ttfb || 0), total_ms: Math.round(performance.now() - s.t0) }) }).catch(() => {});
-    }
-  };
-}
-async function speakText(raw, btn) {
-  const toggleOff = speakCur && btn && speakCur.btn === btn;
-  stopSpeak();
-  if (toggleOff) return;
-  const text = speechPrep(raw);
-  if (!text) { toast('Nothing to read aloud'); return; }
-  if (btn) { btn.textContent = '…'; btn.classList.add('busy'); }
-  const gen = ++speakGen;
-  const s = { btn, ws: null, srcs: new Set(), rate: 24000, next: 0, started: false,
-              endRecv: false, carry: null, a: null, t0: performance.now(), ttfb: 0,
-              chars: text.length, batchId: 0 };
-  speakCur = s;
-  const fallback = () => { if (speakCur !== s || gen !== speakGen) return;
-    try { if (s.ws) { s.ws.onclose = null; s.ws.onmessage = null; s.ws.close(); } } catch (e) {}
-    s.ws = null; speakBatch(text, s); };
-  try {
-    s.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/audio/speak-stream');
-  } catch (e) { return speakBatch(text, s); }
-  s.ws.binaryType = 'arraybuffer';
-  s.ws.onopen = () => { if (gen !== speakGen || speakCur !== s) return;
-    s.ws.send(JSON.stringify({ text })); s.ws.send(JSON.stringify({ done: true })); };
-  s.ws.onmessage = (ev) => {
-    if (gen !== speakGen || speakCur !== s) return;
-    if (typeof ev.data !== 'string') return speakFeed(s, ev.data);
-    let f; try { f = JSON.parse(ev.data); } catch (e) { return; }
-    if (f.type === 'start') s.rate = f.sample_rate || 24000;
-    else if (f.type === 'end') { s.endRecv = true; if (!s.started) { stopSpeak(); hfResume(); } }
-    else if (f.type === 'fallback' || f.type === 'error') fallback();
-  };
-  s.ws.onclose = () => { if (gen === speakGen && speakCur === s && !s.started && !s.a) fallback(); };
-  s.ws.onerror = () => {};
-}
-function startWave(stream) {
-  try {
-    vCtx = vCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const src = vCtx.createMediaStreamSource(stream);
-    vAn = vCtx.createAnalyser(); vAn.fftSize = 128; vAn.smoothingTimeConstant = 0.75; src.connect(vAn);
-    vData = new Uint8Array(vAn.frequencyBinCount);
-    const cv = $('voiceWave'), cx = cv.getContext('2d');
-    const draw = () => {
-      if (!vAn) return;
-      vRaf = requestAnimationFrame(draw);
-      vAn.getByteFrequencyData(vData);
-      const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio;
-      cx.clearRect(0, 0, W, H);
-      const bw = W / 28;
-      for (let i = 0; i < 28; i++) {
-        const v = vData[Math.floor(i * vData.length / 28)] / 255;
-        const h = Math.max(3 * devicePixelRatio, v * H * 0.92);
-        cx.fillStyle = 'rgba(240,84,109,' + (0.35 + 0.65 * v) + ')';
-        const x = i * bw + bw * 0.24, w = bw * 0.52, y = (H - h) / 2, r = Math.min(w / 2, 4 * devicePixelRatio);
-        cx.beginPath();
-        if (cx.roundRect) cx.roundRect(x, y, w, h, r); else cx.rect(x, y, w, h);
-        cx.fill();
-      }
-    };
-    draw();
-  } catch (e) { /* waveform is decorative only */ }
-}
-function stopWave() { if (vRaf) cancelAnimationFrame(vRaf); vRaf = 0; vAn = null; }
-function voiceRms() {
-  if (!vAn) return 1;
-  const b = new Uint8Array(vAn.fftSize); vAn.getByteTimeDomainData(b);
-  let s = 0; for (let i = 0; i < b.length; i++) { const x = (b[i] - 128) / 128; s += x * x; }
-  return Math.sqrt(s / b.length);
-}
-function voiceUi(on) { $('voiceLayer').hidden = !on; $('btnMic').classList.toggle('rec', on); }
-function vLive(t) { $('voiceLive').textContent = t; }
-function teardownV() { if (V && V.stream) V.stream.getTracks().forEach(t => t.stop()); stopWave(); V = null; voiceUi(false); }
-function commitVoice(t, auto) {
-  V = null; voiceUi(false);
-  const el = $('input'), cur = el.value.trim();
-  el.value = cur ? cur.replace(/\s+$/, '') + ' ' + t : t;
-  el.dispatchEvent(new Event('input'));
-  if (auto) send(); else el.focus();
-}
-async function finishRec(v) {
-  const blob = new Blob(v.chunks || [], { type: (v.rec && v.rec.mimeType) || 'audio/webm' });
-  if (v.stream) v.stream.getTracks().forEach(t => t.stop());
-  stopWave();
-  if (v.canceled || !V) { V = null; voiceUi(false); return; }
-  if (blob.size <= 800) { V = null; voiceUi(false); toast('Too quiet — try again'); return; }
-  const wasAuto = v.autoSend;
-  vLive('Transcribing…');
-  try {
-    const j = await vPost('/api/audio/transcribe', { data_url: await blobToDataUrl(blob), mime_type: blob.type });
-    if (!V) return;
-    V = null; voiceUi(false);
-    const t = String(j.transcript || '').trim();
-    if (t) commitVoice(t, wasAuto); else toast("Didn't catch that — try again");
-  } catch (e) {
-    V = null; voiceUi(false);
-    toast('Transcription failed: ' + (e && e.message || e));
-  }
-}
-function cancelVoice() {
-  if (!V) return;
-  V.canceled = true;
-  if (V.si) { clearInterval(V.si); V.si = 0; }
-  try { if (V.sr) V.sr.abort(); } catch (e) {}
-  try { if (V.rec && V.rec.state !== 'inactive') V.rec.stop(); } catch (e) {}
-  if (!V.sr) return;           // recorder: onstop runs finishRec (sees canceled)
-  teardownV();
-}
-async function startVoice() {
-  if (V) return stopVoice(false);        // second tap = stop
-  if (CALL) { toast('Voice call in progress — end the call first'); return; }
-  if (!window.isSecureContext) {
-    toast('Mic needs HTTPS (browsers block it on plain http) — use ' + (S.micHint || 'the https:// link'));
-    return;
-  }
-  stopSpeak();
-  V = { canceled: false, done: false, text: '', autoSend: vPref('vauto', true) };
-  $('voiceAuto').classList.toggle('on', V.autoSend);
-  $('voiceAuto').textContent = 'auto-send ' + (V.autoSend ? 'on' : 'off');
-  $('voiceHF').classList.toggle('on', vHf);
-  vLive('Listening… (stops when you pause)');
-  voiceUi(true);
-  try { navigator.vibrate && navigator.vibrate(12); } catch (e) {}
-  try { V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); startWave(V.stream); }
-  catch (e) { V.stream = null; V.gumErr = (e && e.name) || ''; }
-  if (!V) return;                          // canceled while permission prompt was up
-  if (V.stream && window.MediaRecorder) {  // local-first: record here, transcribe on the box (whisper)
-    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-    V.rec = new MediaRecorder(V.stream, mime ? { mimeType: mime } : {});
-    V.chunks = [];
-    V.rec.ondataavailable = (e) => { if (V && e.data && e.data.size) V.chunks.push(e.data); };
-    V.rec.onstop = () => finishRec(V || {});
-    V.rec.start(250);
-    V.t0 = Date.now();
-    V.si = setInterval(() => {
-      if (!V || V.done) return;
-      if (Date.now() - V.t0 > 60000) return stopVoice(false);
-      if (Date.now() - V.t0 > 900) {
-        if (voiceRms() < 0.012) { if (!V.q0) V.q0 = Date.now(); else if (Date.now() - V.q0 > 2200) return stopVoice(false); }
-        else V.q0 = 0;
-      }
-    }, 200);
-    return;
-  }
-  if (!V.stream && SRc) {                  // fallback: browser speech service (e.g. mic prompt declined the stream path)
-    try {
-      vLive('Listening…');
-      const sr = new SRc(); V.sr = sr;
-      sr.lang = navigator.language || 'en-US'; sr.interimResults = true; sr.continuous = true;
-      sr.onresult = (ev) => {
-        let fin = '', itm = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          const rr = ev.results[i];
-          if (rr.isFinal) fin += rr[0].transcript; else itm += rr[0].transcript;
-        }
-        V.text = fin.trim();
-        vLive((V.text + ' ' + itm).trim() || 'Listening…');
-      };
-      sr.onend = () => {
-        if (!V || V.canceled || V.done) return;
-        V.done = true;
-        const t = V.text.trim(), auto = V.autoSend;
-        teardownV();
-        if (t) commitVoice(t, auto); else toast("Didn't catch that — try again");
-      };
-      sr.onerror = (ev) => {
-        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { V.canceled = true; teardownV(); toast('Mic permission denied'); }
-      };
-      sr.start();
-      return;
-    } catch (e) { if (V) V.sr = null; }
-  }
-  const gn = (V && V.gumErr) || '';
-  teardownV();
-  toast(gn === 'NotAllowedError' ? 'Mic permission denied — allow the mic for this site'
-    : gn === 'NotFoundError' ? 'No microphone found'
-    : 'Voice input unavailable in this browser');
-}
-function stopVoice(cancel) {
-  if (!V) return;
-  V.canceled = !!cancel;
-  if (V.si) { clearInterval(V.si); V.si = 0; }
-  if (V.sr) { try { cancel ? V.sr.abort() : V.sr.stop(); } catch (e) {} if (cancel) teardownV(); return; }
-  if (V.rec && V.rec.state !== 'inactive') { try { V.rec.stop(); } catch (e) {} return; }
-  if (!cancel && V.text) { const auto = V.autoSend; const t = V.text; commitVoice(t, auto); } else teardownV();
-}
-/* ============ CALL MODE — two-way voice conversation (mobile-first) ============
- * One-tap conversation loop on top of the gateway's audio API:
- *   LISTEN: mic → AudioWorklet → 16 kHz frames → browser VAD ends the utterance on
- *           ~0.85 s of silence → WAV → POST /api/audio/transcribe (server-side
- *           whisper, CPU-only) → sent automatically as a normal prompt.
- *   THINK/SPEAK: the reply's message.delta stream is piped into the WS
- *           /api/audio/speak-stream; the server cuts sentences and streams PCM
- *           back WHILE the model is still writing, so speech starts after the
- *           first sentence, not after the whole reply. Playback is scheduled on
- *           the AudioContext; when it drains the call re-enters LISTEN.
- *   BARGE-IN: talking while Hermes speaks kills the audio instantly and the
- *           interrupting words become the next message (mid-turn sends are
- *           steered/queued by the gateway, so nothing is lost).
- * Needs https for getUserMedia — /mic-setup walks the phone through trusting
- * the local cert once. Whisper + Piper run on this box's CPU, nothing cloud.
- */
-const CT = { frameMs: 16, preMs: 450, stopMs: 600, minVoicedMs: 250, maxMs: 45000,
-             startT: 0.018, stopT: 0.010, bargeT: 0.030, bargeMs: 300, coolMs: 250 };
-let CALL = null;
-function callUi(on) { $('callLayer').hidden = !on; $('btnCall').classList.toggle('rec', on); }
-function callState(st) {
-  if (!CALL) return;
-  CALL.st = st; $('callLayer').dataset.st = st;
-  $('callStatus').textContent = ({ warm: 'Warming up voice…', listen: 'Listening — just talk',
-    transcribe: 'Transcribing…', think: 'Hermes is thinking…', speak: 'Speaking — talk to interrupt',
-    muted: 'Muted', err: 'Call failed' })[st] || '';
-}
-function callLine(role, txt) {
-  const box = $('callTranscript'); const d = document.createElement('div');
-  d.className = 'cl ' + role; d.textContent = txt; box.appendChild(d);
-  while (box.children.length > 8) box.removeChild(box.firstChild);
-  box.scrollTop = box.scrollHeight;
-}
-function callFail(msg) {
-  if (!CALL) return;
-  callState('err'); callLine('sys', '⚠️ ' + msg);
-  setTimeout(() => endCall(), 1200);
-}
-function callVis() { if (document.hidden && CALL) endCall('tab hidden'); }
-function callRelisten() {
-  if (!CALL) return;
-  CALL.active = false; CALL.frames = null; CALL.pre = []; CALL.hot = 0; CALL.bargeMs = 0;
-  CALL.lastSent = null;
-  CALL.ignoreUntil = performance.now() + CT.coolMs;
-  callState(CALL.muted ? 'muted' : 'listen');
-}
-
-/* Voice calls pin the session's reasoning while a call is live. Two modes (2026-10-25):
- *   'none' (default) — thinking disabled: first spoken word lands 60-80 ms after the
- *     prompt (measured on :8180). 'low' burned 13-22 reasoning tokens and 0.5-3.4 s of
- *     dead air before the first word; xhigh (pre-10-22) burned a full 4096-tok budget.
- *   'low' — tap 🧠 mid-call for a thinking-heavy turn (tool chains, math).
- * Session-scoped config.set only — global agent.reasoning_effort is never touched — and
- * hang-up restores the effort the session had before the call. */
-function callThinkLabel() {
-  if (!CALL) return;
-  const deep = CALL.think === 'low';
-  $('callThink').textContent = deep ? '🧠' : '⚡';
-  $('callThink').classList.toggle('off', !deep);
-  $('callThink').title = deep
-    ? 'Deep mode: thinking on (tap for fast replies)'
-    : 'Fast mode: thinking off for lowest latency (tap for deeper reasoning)';
-}
-async function callReasoningSet(mode) {
-  if (!CALL) return false;
-  if (!(await ensureSidForAttach())) return false;
-  const sid = S.active && S.active.sid;
-  if (!sid) return false;
-  try {
-    if (!CALL.pinned) {                                  // first pin of this call: remember what to restore
-      const g = await rpc('config.get', { session_id: sid, key: 'reasoning' });
-      CALL.prevEffort = (g && g.value) || null;
-      CALL.pinned = true;
-    }
-    await rpc('config.set', { session_id: sid, key: 'reasoning', value: mode });
-    CALL.think = mode; callThinkLabel();
-    return true;
-  } catch (e) { return false; }                          // never wedge a call over a settings hiccup
-}
-function callReasoningRestore(c) {
-  if (!c || !c.pinned || !c.prevEffort) return;          // prevEffort null = read failed pre-call; session keeps the pin until /new
-  const sid = S.active && S.active.sid;
-  if (sid) rpc('config.set', { session_id: sid, key: 'reasoning', value: c.prevEffort }).catch(() => {});
-}
-
-/* Voice calls use the engine's CAST auto route whenever it is being served.
- * The proxy publishes the resolved id at /api/local-model (refreshed on boot and
- * every 5 min), so no picker entry and no engine assumption: when auto is absent
- * this is a no-op and the session keeps whatever model it already had. Session-
- * scoped only, with the pre-call model restored on hang-up, like the reasoning
- * and persona pins. */
-async function callModelSet() {
-  if (!CALL || CALL.modelPinned) return false;
-  if (!S.localAuto || !S.localAuto.available || !S.localAuto.model) return false;
-  if (!(await ensureSidForAttach())) return false;
-  const sid = S.active && S.active.sid; if (!sid) return false;
-  try {
-    // the gateway has no config.get for model — config.set's {value} is the
-    // authoritative read-back; remember the current page model for hang-up.
-    CALL.prevModel = String((S.active && S.active.model) || '').split(' ')[0] || null;
-    const r = await rpc('config.set', { session_id: sid, key: 'model', value: S.localAuto.model });
-    if (r && r.value && String(r.value).split(' ')[0] !== String(S.localAuto.model)) return false;
-    CALL.modelPinned = true;
-    if (S.active) S.active.model = String(S.localAuto.model).split(' ')[0];
-    return true;
-  } catch (e) { return false; }                          // never wedge a call over a settings hiccup
-}
-function callModelRestore(c) {
-  if (!c || !c.modelPinned || !c.prevModel) return;
-  const sid = S.active && S.active.sid;
-  if (sid) rpc('config.set', { session_id: sid, key: 'model', value: c.prevModel }).catch(() => {});
-}
-
-/* -------- voice persona -------- On a call the model otherwise answers with
- * desktop-length markdown read aloud (the hermes-relay complaint, 10-22). The
- * gateway personality is an APPENDED ephemeral overlay — prompt cache survives
- * — so a call pins the `voice` persona (agent.personalities.voice in
- * ~/.hermes/config.yaml) and restores the previous value at call end. config.set
- * persists globally, so the hc_persona flag lets a tab that died mid-call
- * self-heal the global value on next boot. A `voice` reported as the previous value is a
- * STRANDED pin, not a preference: restoring it would re-poison every surface, so it is
- * normalized to `none` here, in the hang-up restore, and in the boot guard. */
-async function callPersonaSet() {
-  if (!CALL || CALL.persona) return;
-  const sid = S.active && S.active.sid; if (!sid) return;
-  try {
-    const g = await rpc('config.get', { session_id: sid, key: 'personality' });
-    CALL.prevPersona = ((g && g.value) === 'voice' || !(g && g.value)) ? 'none' : g.value;
-    CALL.persona = true;
-    localStorage.setItem('hc_persona', CALL.prevPersona);
-    await rpc('config.set', { session_id: sid, key: 'personality', value: 'voice' });
-  } catch (e) { CALL.persona = false; localStorage.removeItem('hc_persona'); }   // never wedge a call over settings
-}
-function callPersonaRestore(c) {
-  if (!c || !c.persona) return;
-  const sid = S.active && S.active.sid;
-  const back = (c.prevPersona && c.prevPersona !== 'voice') ? c.prevPersona : 'none';
-  if (sid) rpc('config.set', { session_id: sid, key: 'personality', value: back }).catch(() => {});
-  localStorage.removeItem('hc_persona');
-}
-function personaStaleGuard() {                           // once per boot, after gateway.ready
-  const prev = localStorage.getItem('hc_persona');
-  if (prev === null) return;
-  localStorage.removeItem('hc_persona');
-  const back = (prev && prev !== 'voice') ? prev : 'none';
-  rpc('config.set', { key: 'personality', value: back }).catch(() => {});
-}
-
-async function startCall() {
-  if (CALL) return;
-  if (V) cancelVoice();
-  stopSpeak();
-  if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    toast('Calls need HTTPS — ' + (S.publicUrl
-      ? ('open ' + S.publicUrl + ' (real certificate, mic works instantly)')
-      : ('open /mic-setup, trust the cert, then reopen at https://' + location.hostname + ':' + (S.securePort || 8899))));
-    return;
-  }
-  /* session stickiness: a call lands on the SAME session as the previous call
-   * (warm prompt cache → fast first turn) instead of minting a fresh session on
-   * every page reload (~8s cold prefill on this 84k-char prompt). A stale key
-   * just falls through to send()'s lazy create. */
-  if (!S.active || !S.active.sid) {
-    const prevKey = localStorage.getItem('hc_callsess');
-    if (prevKey) { try { await openSession({ id: prevKey }); } catch (e) {} }
-  }
-  CALL = { st: 'warm', muted: false, tts: true, sp: null, ctx: null, stream: null, node: null, mute: null,
-           wl: null, ignoreUntil: performance.now() + 400, pre: [], preMax: Math.ceil(CT.preMs / CT.frameMs),
-           frames: null, active: false, hot: 0, voicedMs: 0, silentMs: 0, bargeMs: 0, speakAt: 0,
-           carry: null, raw: null, rate: 48000, sttSidecar: false,
-           pinned: false, think: 'none', prevEffort: null,
-           modelPinned: false, prevModel: null,
-           persona: false, prevPersona: null, tEnd: 0, tStt: 0, tSent: 0, tTok: 0, tAud: 0,
-           brain: null, brainReady: false, brainDown: false, spec: null, endpointMs: 0, endpointWhy: '', ptt: false };
-  callUi(true); callState('warm'); callThinkLabel();
-  callReasoningSet(CALL.think);   /* fire-and-forget: pin session reasoning ('none' = instant) for the call */
-  refreshLocalAuto().then(() => callModelSet());   /* fresh engine truth: auto may have appeared since boot / last 5-min tick */
-  callPersonaSet();               /* fire-and-forget: spoken-style persona for the whole call */
-  callBrainOpen();                /* server-side turn taking (VAD+streaming ASR+smart endpoint); classic loop stays as fallback */
-  $('callMute').classList.remove('off'); $('callMute').textContent = '🎙️';
-  $('callSpk').classList.remove('off'); $('callSpk').textContent = '🔊';
-  $('callHint').textContent = 'Barge-in built in — talk while Hermes speaks and it stops.';
-  $('callTranscript').innerHTML = '';
-  try { navigator.vibrate && navigator.vibrate(14); } catch (e) {}
-  try {
-    CALL.stream = await navigator.mediaDevices.getUserMedia(
-      { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-  } catch (e) { return callFail('mic unavailable: ' + ((e && e.name) || e)); }
-  try {
-    // latencyHint 'interactive' = smallest output buffer the device allows (default
-    // 'balanced' adds ~20-40 ms). The context rate stays device-native so the mic
-    // worklet keeps capturing at 48 kHz; playback resamples 24 kHz PCM in createBuffer.
-    CALL.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-    CALL.rate = CALL.ctx.sampleRate || 48000;
-    if (CALL.ctx.state === 'suspended') await CALL.ctx.resume().catch(() => {});
-    CALL.ctx.onstatechange = () => {
-      if (!CALL || !CALL.ctx || CALL.ctx.state !== 'suspended') return;
-      $('callHint').textContent = '🔔 Tap once to keep audio alive';
-      const wake = () => { if (CALL && CALL.ctx) CALL.ctx.resume().catch(() => {}); document.removeEventListener('pointerdown', wake); };
-      document.addEventListener('pointerdown', wake);
-    };
-    const wsrc = 'class HCap extends AudioWorkletProcessor{process(inp){const c=inp[0]&&inp[0][0];if(c)this.port.postMessage(c,[]);return true}}registerProcessor("hermes-mic-cap",HCap)';
-    await CALL.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([wsrc], { type: 'application/javascript' })));
-    CALL.node = new AudioWorkletNode(CALL.ctx, 'hermes-mic-cap');
-    CALL.mute = CALL.ctx.createGain(); CALL.mute.gain.value = 0;   // keeps the worklet pulled, never audible
-    CALL.node.connect(CALL.mute); CALL.mute.connect(CALL.ctx.destination);
-    CALL.ctx.createMediaStreamSource(CALL.stream).connect(CALL.node);
-    CALL.node.port.onmessage = (e) => callPcm(e.data);
-    /* native-Back contract: an active call owns one sentinel history entry, so
-     * the Android hardware Back ends the CALL instead of quitting the app. */
-    try { CALL.sentinel = true; history.pushState({ hc: 'call' }, ''); } catch (e) { CALL.sentinel = false; }
-    document.addEventListener('visibilitychange', callVis);
-    try { CALL.wl = await navigator.wakeLock.request('screen'); } catch (e) {}
-    try {
-      const h = await (await fetch('/api/health')).json();
-      CALL.sttSidecar = h.stt === 'sidecar'; S.securePort = h.secure_port || 8899;
-    } catch (e) {}
-    if (!CALL.sttSidecar) vPost('/api/audio/stt-lease', { lease: 'web-call', active: true }).catch(() => {});
-    vPost('/api/audio/tts-lease', { lease: 'web-call', active: true })
-      .then(() => { if (CALL && CALL.st === 'warm') { CALL.ignoreUntil = performance.now() + 500; callState('listen'); } })
-      .catch(() => { if (CALL && CALL.st === 'warm') callState('listen'); });
-    setTimeout(() => { if (CALL && CALL.st === 'warm') callState('listen'); }, 6000);
-  } catch (e) { return callFail('audio init failed: ' + (e.message || e)); }
-}
-
-function endCall(reason) {
-  if (!CALL) return;
-  const c = CALL; CALL = null;
-  /* native-Back contract: the call pushed a sentinel history entry; the hang-up
-   * button must pop it too, or Android Back later eats a phantom entry. */
-  try { if (c.sentinel && reason !== 'back') history.back(); } catch (e) {}
-  document.removeEventListener('visibilitychange', callVis);
-  try { if (c.brain) { c.brain.onclose = null; c.brain.close(); } } catch (e) {}
-  try { if (c.sp) { spSend(c.sp, { stop: true }); spClose(c.sp); } } catch (e) {}
-  try { if (c.node) { c.node.port.onmessage = null; c.node.disconnect(); } } catch (e) {}
-  try { if (c.mute) c.mute.disconnect(); } catch (e) {}
-  try { c.stream && c.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
-  try { c.ctx && c.ctx.close(); } catch (e) {}
-  try { c.wl && c.wl.release(); } catch (e) {}
-  if (!c.sttSidecar) vPost('/api/audio/stt-lease', { lease: 'web-call', active: false }).catch(() => {});
-  vPost('/api/audio/tts-lease', { lease: 'web-call', active: false }).catch(() => {});
-  callReasoningRestore(c);
-  callModelRestore(c);
-  callPersonaRestore(c);
-  callUi(false);
-  if (reason) toast('Call ended — ' + reason);
-}
-
-/* -------- brain turn-taking -------- hermes-voice.service (host CPU) runs
- * Silero VAD + streaming zipformer partials + Smart-Turn semantic endpointing
- * and re-transcribes every utterance with whisper. The classic browser VAD
- * loop stays a full fallback: whenever the brain socket is not OPEN, callFrame
- * runs the old state machine, zero behaviour change. Speculation protocol:
- *   turn  (streaming text)  → sent to the agent immediately (~0.55 s after
- *                              end of speech — the semantic gate, not a timer)
- *   final (whisper text)    → if the two disagree, interrupt + resubmit with
- *                              the accurate text (whisper small.en is the same
- *                              engine the classic path always used)
- * The brain binds 172.17.0.1 only; audio leaves this browser to the LAN proxy
- * and nowhere else (PROTECTED B posture unchanged). */
-function brainOk() { return !!(CALL && CALL.brain && CALL.brainReady && CALL.brain.readyState === 1); }
-/* Last-resort hang guard: if we sit in TRANSCRIBE waiting for a brain final
- * that never arrives (dropped frame, brain hiccup), recover like classic does. */
-function callHoldGuard() {
-  if (!CALL) return;
-  const g = CALL.holdGen = (CALL.holdGen || 0) + 1;
-  setTimeout(() => { if (CALL && CALL.st === 'transcribe' && CALL.holdGen === g) callRelisten(); }, 9000);
-}
-function brainMsg(obj) { if (brainOk()) { try { CALL.brain.send(JSON.stringify(obj)); } catch (e) {} } }
-function callBrainOpen() {
-  if (!CALL) return;
-  let want = true; try { want = localStorage.getItem('hc_brain') !== '0'; } catch (e) {}
-  if (!want) { CALL.brainDown = true; return; }
-  let ws;
-  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/voice'); }
-  catch (e) { CALL.brainDown = true; return; }
-  CALL.brain = ws;
-  ws.onmessage = (ev) => { if (CALL && CALL.brain === ws) brainEvent(ws, ev); };
-  ws.onclose = () => {
-    if (!CALL || CALL.brain !== ws) return;
-    CALL.brain = null; CALL.brainReady = false;
-    if (!CALL.brainDown && CALL.st !== 'err') { CALL.brainDown = true; callLine('sys', '🧠 turn brain lost — classic endpointing'); }
-  };
-  ws.onerror = () => {};
-}
-function brainEvent(ws, ev) {
-  let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-  if (m.type === 'ready') {
-    CALL.brainReady = true;
-    brainMsg({ type: 'start', sr: 16000 });
-    $('callHint').textContent = 'Fast turn-taking on — pause naturally, I will jump in.';
-    return;
-  }
-  if (m.type === 'partial') { if (CALL.st === 'listen' && !CALL.ptt) $('callStatus').textContent = '🗣 ' + (m.text || '').slice(-40); return; }
-  if (m.type === 'speech_start') {
-    if (CALL.st === 'speak' && CALL.sp && CALL.sp.started) brainBarge();
-    else if (CALL.st === 'listen') $('callStatus').textContent = 'Go ahead…';
-    return;
-  }
-  if (m.type === 'turn') {
-    if (CALL.st === 'listen' || CALL.st === 'speak' || CALL.st === 'think' || CALL.st === 'transcribe') {
-      CALL.endpointMs = m.endpoint_ms || 0; CALL.endpointWhy = m.reason || '';
-      CALL.tEnd = performance.now();
-      CALL.holdGen = (CALL.holdGen || 0) + 1;
-      brainTurn(m.text);
-    }
-    return;
-  }
-  if (m.type === 'turn_hold') {           // endpoint without streaming text: whisper final will carry it
-    if (CALL.st === 'listen') {
-      CALL.endpointMs = m.endpoint_ms || 0; CALL.endpointWhy = m.reason || 'hold'; CALL.tEnd = performance.now();
-      callState('transcribe'); callHoldGuard();
-    }
-    return;
-  }
-  if (m.type === 'final') { CALL.holdGen = (CALL.holdGen || 0) + 1; brainFinal(m.text, m.ms); return; }
-  if (m.type === 'silence_drop') {
-    CALL.holdGen = (CALL.holdGen || 0) + 1;
-    CALL.spec = null;
-    if (CALL.st === 'transcribe') callRelisten();
-    return;
-  }
-  if (m.type === 'error') callLine('sys', '⚠️ brain: ' + (m.message || '?'));
-}
-function wordSet(s) { const m = String(s).toLowerCase().match(/[a-z0-9']+/g); return new Set(m || []); }
-function overlap(a, b) { if (!a.size || !b.size) return 0; let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.max(1, Math.min(a.size, b.size)); }
-async function brainTurn(text) {
-  if (!CALL) return;
-  const txt = String(text || '').trim(); if (!txt) return;
-  const words = wordSet(txt);
-  if (words.size < 3 && CALL.st === 'listen' && !CALL.ptt) {
-    // Streaming text too thin to trust: 'LUCK PLEA' for 'living room lights'
-    // happens at fast endpoints. Do NOT submit junk that the whisper final will
-    // contradict (that interrupts an answer already being spoken) — hold for
-    // the final instead; it lands ~0.6 s later, still far under classic timing.
-    CALL.endpointMs = CALL.endpointMs || 0;
-    callState('transcribe');
-    callHoldGuard();
-    return;
-  }
-  if (CALL.st === 'think' && CALL.lastSent && (performance.now() - CALL.tSent) < 8000) {
-    // MID-SENTENCE SPLIT: the 650 ms acoustic endpoint fires on natural
-    // intra-sentence pauses ("what do you think about | moving the deck party
-    // to sunday"). Humans hear ONE question: merge the fragment into the turn
-    // still running. Do NOT brainBarge first — barge sets st='listen', which
-    // silently disarms callSend's merge gate (the bug that made the agent
-    // answer "WHAT DO YOU THINK ABOUT" and "PARTY" as two separate questions).
-    const merged = new Set([...wordSet(CALL.lastSent), ...words]);
-    CALL.mergeHead = CALL.lastSent;                      // for the whisper-final upgrade below
-    CALL.spec = { words: merged, locked: true };  // fragment finals must not "correct" the merge
-    await callSend(txt);
-    return;
-  }
-  if (CALL.st === 'think' || CALL.st === 'speak') {     // new speech interrupts whatever is in flight
-    brainBarge(true);
-    const sid = S.active && S.active.sid;
-    if (sid) { try { await rpc('session.interrupt', { session_id: sid }); } catch (e) {} }
-    if (!CALL) return;
-  }
-  // A second turn before the first final lands makes the first final uncorrectable;
-  // lock it so a late final for the previous turn cannot cancel this one.
-  CALL.spec = { words, locked: !!CALL.spec };
-  callLine('you', txt); CALL.tStt = performance.now();
-  await callSend(txt);
-}
-async function brainFinal(text, ms) {
-  if (!CALL) return;
-  const txt = String(text || '').trim();
-  const spec = CALL.spec; CALL.spec = null;
-  if (!spec) {
-    if (CALL.st !== 'transcribe') return;               // final for a turn already resolved
-    if (!txt) { callLine('sys', '…did not catch that'); return callRelisten(); }
-    callLine('you', txt); CALL.tStt = performance.now();
-    await callSend(txt);
-    return;
-  }
-  if (!txt) return;
-  const fw = wordSet(txt), sw = spec.words;
-  const specIn = overlap(sw, fw);
-  const lenRatio = fw.size / Math.max(1, sw.size);
-  if (spec.locked) {
-    /* Merged split-utterance question ("WHAT DO YOU THINK ABOUT" + "PARTY").
-     * The whisper final carries the FULL second segment ("moving the deck
-     * party to sunday") — upgrade the question when the final is materially
-     * longer than what we submitted, stitching the pre-pause head back on. */
-    if (!(lenRatio >= 1.5 && fw.size >= 3)) return;
-    const head = CALL.mergeHead || ''; CALL.mergeHead = null; CALL.lastSent = null;
-    const q = (head && overlap(wordSet(head), fw) < 0.5) ? head + ' ' + txt : txt;
-    callLine('sys', '✏️ corrected');
-    const sid0 = S.active && S.active.sid;
-    if (sid0) { try { await rpc('session.interrupt', { session_id: sid0 }); } catch (e) {} }
-    brainBarge(true);
-    if (!CALL) return;
-    CALL.spec = { words: wordSet(q), locked: true };
-    callLine('you', q);
-    CALL.tStt = performance.now();
-    await callSend(q);
-    return;
-  }
-  // overlap() divides by the SMALLER set: a 1-word spec ('party') always looks
-  // "contained" in the full final. Also correct when the final is far longer —
-  // that means the streaming partial lost the head of the sentence.
-  if (specIn >= 0.6 && lenRatio < 1.8) return;           // same utterance — do not disturb the agent
-  callLine('sys', '✏️ corrected');
-  CALL.mergeHead = null; CALL.lastSent = null;
-  const sid = S.active && S.active.sid;
-  if (sid) { try { await rpc('session.interrupt', { session_id: sid }); } catch (e) {} }
-  brainBarge(true);
-  if (!CALL) return;
-  CALL.spec = { words: wordSet(txt), locked: true };    // do not correct a correction
-  callLine('you', txt);
-  CALL.tStt = performance.now();
-  await callSend(txt);
-}
-function brainBarge(quiet) {
-  if (!CALL) return;
-  if (CALL.sp) {
-    try {
-      spSend(CALL.sp, { stop: true });                  // server aborts synthesis on this frame
-      for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} }
-    } catch (e) {}
-    spClose(CALL.sp);
-    if (!quiet) callLine('sys', '⏹ speaking stopped');
-  }
-  brainMsg({ type: 'speaking', on: false });
-  CALL.bargeMs = 0; CALL.st = 'listen'; $('callStatus').textContent = 'Go ahead…';
-}
-/* Push-to-talk (brain mode): hold ⏺ (or Space) forces the mic open, release
- * commits the utterance — the VAD-can-never-fail escape for noisy spaces. */
-function pttStart() {
-  if (!CALL || !brainOk() || CALL.muted || CALL.ptt) return;
-  CALL.ptt = true; brainMsg({ type: 'ptt', on: true });
-  if (CALL.st === 'speak') brainBarge();
-  if (CALL.st === 'listen' || CALL.st === 'speak') { CALL.st = 'listen'; $('callStatus').textContent = '⏺ hold to talk — release to send'; }
-  const b = $('callPtt'); if (b) b.classList.add('hot');
-}
-function pttEnd() {
-  if (!CALL || !CALL.ptt) return;
-  CALL.ptt = false; brainMsg({ type: 'ptt', on: false });   // brain force-turns (final carries the text)
-  const b = $('callPtt'); if (b) b.classList.remove('hot');
-}
-
-/* -------- mic: resample to 16k, 16 ms frames, VAD / barge detection -------- */
-function callPcm(ch0) {
-  if (!CALL || !CALL.ctx) return;
-  const ratio = CALL.rate / 16000;
-  let src = ch0;
-  if (CALL.carry && CALL.carry.length) {
-    const m = new Float32Array(CALL.carry.length + src.length);
-    m.set(CALL.carry); m.set(src, CALL.carry.length); src = m; CALL.carry = null;
-  }
-  const outN = Math.floor(src.length / ratio);
-  const res = new Int16Array(outN);
-  for (let i = 0; i < outN; i++) {
-    const p = i * ratio, i0 = p | 0, i1 = Math.min(i0 + 1, src.length - 1), f = p - i0;
-    let v = src[i0] * (1 - f) + src[i1] * f;
-    v = v < -1 ? -1 : v > 1 ? 1 : v;
-    res[i] = v < 0 ? v * 32768 : v * 32767;
-  }
-  CALL.carry = src.slice(Math.floor(outN * ratio));
-  const N = Math.round(16000 * CT.frameMs / 1000);
-  let all = res;
-  if (CALL.raw && CALL.raw.length) {
-    all = new Int16Array(CALL.raw.length + outN);
-    all.set(CALL.raw); all.set(res, CALL.raw.length);
-  }
-  let off = 0;
-  while (all.length - off >= N) { callFrame(all.subarray(off, off + N)); off += N; }
-  CALL.raw = off < all.length ? all.slice(off) : null;
-}
-function callFrame(fr) {
-  if (!CALL) return;
-  let s = 0; for (let i = 0; i < fr.length; i++) s += fr[i] * fr[i];
-  const rms = Math.sqrt(s / fr.length) / 32768;
-  $('callLayer').style.setProperty('--lvl', Math.min(1, rms * 7).toFixed(3));
-  if (performance.now() < CALL.ignoreUntil) { CALL.pre = []; CALL.frames = null; CALL.active = false; }
-  if (CALL.muted || performance.now() < CALL.ignoreUntil) return;
-  const frameCopy = fr.slice();
-  if (brainOk()) {
-    // The brain does ALL endpointing (VAD, partials, smart gate, whisper final).
-    // Frames flow during every live state — while TTS plays the brain echo-gates
-    // them (higher onset threshold) so barge-in still captures the lead-in.
-    if (!CALL.muted) { try { CALL.brain.send(frameCopy.buffer); } catch (e) {} }
-    if (CALL.st === 'speak' && CALL.sp && CALL.sp.started && performance.now() > CALL.speakAt + 250 && !CALL.ptt) {
-      if (rms > CT.bargeT) { CALL.bargeMs += CT.frameMs; if (CALL.bargeMs >= CT.bargeMs) brainBarge(); }
-      else CALL.bargeMs = 0;                     // fast RMS backup for brain speech_start
-    }
-    return;
-  }
-  if (CALL.st === 'listen') {
-    if (!CALL.active) {
-      CALL.pre.push(frameCopy); if (CALL.pre.length > CALL.preMax) CALL.pre.shift();
-      CALL.hot = rms > CT.startT ? CALL.hot + 1 : 0;
-      if (CALL.hot >= 2) {
-        CALL.active = true; CALL.frames = CALL.pre.slice(); CALL.pre = [];
-        CALL.voicedMs = 0; CALL.silentMs = 0;
-        $('callStatus').textContent = 'Go ahead…';
-      }
-    } else {
-      CALL.frames.push(frameCopy);
-      if (rms > CT.stopT) { CALL.voicedMs += CT.frameMs; CALL.silentMs = 0; }
-      else CALL.silentMs += CT.frameMs;
-      if (CALL.silentMs >= CT.stopMs || CALL.voicedMs >= CT.maxMs) {
-        const ok = CALL.voicedMs >= CT.minVoicedMs && CALL.silentMs >= CT.stopMs;
-        const f = CALL.frames; CALL.frames = null; CALL.active = false; CALL.hot = 0;
-        if (ok) { CALL.tEnd = performance.now(); callTranscribe(f); } else callRelisten();
-      }
-    }
-  } else if (CALL.st === 'speak') {
-    CALL.pre.push(frameCopy); if (CALL.pre.length > CALL.preMax) CALL.pre.shift();
-    if (CALL.sp && CALL.sp.started && performance.now() > CALL.speakAt + 250) {
-      if (rms > CT.bargeT) { CALL.bargeMs += CT.frameMs; if (CALL.bargeMs >= CT.bargeMs) doBarge(); }
-      else CALL.bargeMs = 0;
-    }
-  }
-}
-
-/* -------- LISTEN → STT → send -------- */
-function wav16(frames) {
-  let n = 0; for (const f of frames) n += f.length;
-  const buf = new ArrayBuffer(44 + n * 2); const dv = new DataView(buf);
-  const wstr = (o, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(o + i, str.charCodeAt(i)); };
-  wstr(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
-  wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-  wstr(36, 'data'); dv.setUint32(40, n * 2, true);
-  let o = 44;
-  for (const f of frames) { for (let i = 0; i < f.length; i++) { dv.setInt16(o, f[i], true); o += 2; } }
-  return new Uint8Array(buf);
-}
-function b64(u8) {
-  let s = ''; const CH = 0x8000;
-  for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
-  return btoa(s);
-}
-async function callTranscribe(frames) {
-  if (!CALL) return;
-  callState('transcribe');
-  try {
-    const j = await vPost('/api/audio/transcribe', { data_url: 'data:audio/wav;base64,' + b64(wav16(frames)), mime_type: 'audio/wav' });
-    if (!CALL) return;
-    const txt = String(j.transcript || j.text || '').trim();
-    if (!txt) { return callRelisten(); }           // silence / hallucination-filtered: quietly re-listen
-    callLine('you', txt); CALL.tStt = performance.now();
-    await callSend(txt);
-  } catch (e) {
-    if (!CALL) return;
-    callLine('sys', '⚠️ ' + (e.message || e));
-    callRelisten();
-  }
-}
-async function callSend(txt) {
-  if (!CALL) return;
-  const el = $('input');
-  if (el.value.trim()) { callLine('sys', '⚠️ clear the text box to keep the call going'); return callRelisten(); }
-  /* Continuation merge: the endpointer split one sentence into two turns
-   * ("I want to book" | "a table for two"). A second send while the first is
-   * still unanswered used to deadlock — send() is busy so the new text was
-   * silently dropped, and the old answer got discarded as stale. Humans hear
-   * it as ONE question: interrupt the speculative run and resubmit merged. */
-  if (CALL.lastSent && CALL.lastSent !== txt && (performance.now() - CALL.tSent) < 8000
-      && (CALL.st === 'think' || CALL.st === 'listen')) {
-    txt = CALL.lastSent + ' ' + txt;
-    CALL.lastSent = null;
-    const sid = window.S && S.active && S.active.sid;
-    if (sid) { try { await rpc('session.interrupt', { session_id: sid }); await sleep(150); } catch (e) {} }
-  }
-  CALL.lastSent = txt;
-  el.value = txt;
-  el.dispatchEvent(new Event('input'));
-  if (!CALL.pinned) await callReasoningSet(CALL.think);   /* lazy session was created by a pre-call race: make sure the pin landed before the first turn */
-  if (!CALL.modelPinned) await refreshLocalAuto().then(() => callModelSet());  /* same race for the model pin (fresh mint or stale auto cache) */
-  if (!CALL.persona) await callPersonaSet();               /* same race for the persona: startCall found no session yet (fresh client) */
-  callState('think'); CALL.turnDone = false; CALL.tSent = performance.now(); CALL.row = null;   // row unknown until prompt.submit returns (fail-open window ~100ms)
-  /* THINK hang guard: ghost-completes are ignored now, so a genuinely silent
-   * reply must still return to LISTEN — 25 s of no audio = give up politely. */
-  { const tg = CALL.gen; setTimeout(() => { if (CALL && CALL.gen === tg && CALL.st === 'think' && !CALL.sp) { callMetric(); callRelisten(); } }, 25000); }
-  try {
-    await send();
-    try { if (S.active && S.active.key) localStorage.setItem('hc_callsess', S.active.key); } catch (e) {}
-  } catch (e) {
-    if (!CALL) return;
-    callLine('sys', '⚠️ send failed: ' + (e.message || e));
-    callRelisten();
-  }
-}
-
-/* -------- TTS session: deltas in → sentence PCM out (speak-stream WS) -------- */
-function spSend(sp, obj) {
-  if (!sp || !sp.ws) return;
-  const d = JSON.stringify(obj);
-  if (sp.ws.readyState === WebSocket.OPEN) sp.ws.send(d);
-  else if (sp.ws.readyState === WebSocket.CONNECTING) sp.pend.push(d);
-}
-function spClose(sp) {
-  if (sp && sp.ws) { try { sp.ws.onclose = null; sp.ws.close(); } catch (e) {} }
-  if (CALL && CALL.sp === sp) CALL.sp = null;
-}
-function callOpenSpeak() {
-  if (!CALL || !CALL.tts || CALL.sp) return;
-  const sp = { ws: null, pend: [], rate: 24000, next: 0, srcs: new Set(), started: false, endRecv: false, doneSent: false, carry: null };
-  CALL.sp = sp;
-  sp.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/audio/speak-stream');
-  sp.ws.binaryType = 'arraybuffer';
-  sp.ws.onopen = () => { for (const d of sp.pend.splice(0)) sp.ws.send(d); };
-  sp.ws.onmessage = (ev) => {
-    if (!CALL || CALL.sp !== sp) return;
-    if (typeof ev.data !== 'string') { spSchedule(sp, ev.data); return; }
-    let f; try { f = JSON.parse(ev.data); } catch (e) { return; }
-    if (f.type === 'start') {
-      sp.rate = f.sample_rate || 24000;
-      if (CALL.ctx && CALL.ctx.state === 'suspended') CALL.ctx.resume().catch(() => {});
-    } else if (f.type === 'end') { sp.endRecv = true; spDrain(sp); }
-    else if (f.type === 'fallback' || f.type === 'error') {
-      if (f.type === 'error') callLine('sys', '⚠️ voice out: ' + (f.message || 'failed'));
-      spClose(sp);
-      if (CALL && (CALL.st === 'think' || CALL.st === 'speak')) callRelisten();
-    }
-  };
-  sp.ws.onclose = () => {
-    if (CALL && CALL.sp === sp) {
-      if (sp.started && sp.doneSent) spDrain(sp);
-      else if (CALL.st === 'think' || CALL.st === 'speak') callRelisten();
-    }
-  };
-  sp.ws.onerror = () => {};
-}
-function spSchedule(sp, ab) {
-  if (!CALL || !CALL.ctx) return;
-  let bytes = new Uint8Array(ab);
-  if (sp.carry) {
-    const j = new Uint8Array(sp.carry.length + bytes.length);
-    j.set(sp.carry); j.set(bytes, sp.carry.length); bytes = j; sp.carry = null;
-  }
-  const usable = bytes.length - (bytes.length % 2);
-  if (bytes.length !== usable) sp.carry = bytes.slice(usable);
-  if (!usable) return;
-  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, usable / 2);
-  const buf = CALL.ctx.createBuffer(1, pcm.length, sp.rate);
-  const ch = buf.getChannelData(0);
-  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
-  const src = CALL.ctx.createBufferSource();
-  src.buffer = buf; src.connect(CALL.ctx.destination);
-  const at = Math.max(CALL.ctx.currentTime + 0.03, sp.next);
-  try { src.start(at); } catch (e) { return; }
-  sp.next = at + buf.duration;
-  sp.srcs.add(src);
-  src.onended = () => sp.srcs.delete(src);
-  if (!sp.started) {
-    sp.started = true; CALL.speakAt = performance.now(); CALL.tAud = performance.now();
-    brainMsg({ type: 'speaking', on: true });    // brain raises its VAD bar while we play (echo guard)
-    if (CALL.st === 'think' || CALL.st === 'warm' || CALL.st === 'muted') callState('speak');
-  }
-}
-function spDrain(sp) {
-  if (!CALL || CALL.sp !== sp || !sp.endRecv || !sp.doneSent || !CALL.ctx) return;
-  const rem = Math.max(0, sp.next - CALL.ctx.currentTime) * 1000;
-  setTimeout(() => {
-    if (!CALL || CALL.sp !== sp) return;
-    if (CALL.ctx && CALL.ctx.currentTime < sp.next - 0.06) return spDrain(sp);
-    spClose(sp);
-    brainMsg({ type: 'speaking', on: false });   // playback over: normal VAD thresholds again
-    callMetric();
-    if (CALL && (CALL.st === 'speak' || CALL.st === 'think')) callRelisten();
-  }, rem + 140);
-}
-/* Per-stage voice-turn timings → /api/metrics (jsonl on disk + docker logs).
- * stt_ms: endpoint→transcript; tok_ms: send→first delta; aud_ms: endpoint→first
- * audio out loud. These numbers drive every Phase 2 latency decision. */
-function callMetric() {
-  if (!CALL || !CALL.tEnd) return;
-  const t = { t: 'callturn',
-    stt_ms: CALL.tStt ? Math.round(CALL.tStt - CALL.tEnd) : null,
-    tok_ms: CALL.tTok && CALL.tSent ? Math.round(CALL.tTok - CALL.tSent) : null,
-    aud_ms: CALL.tAud ? Math.round(CALL.tAud - CALL.tEnd) : null,
-    total_ms: Math.round(performance.now() - CALL.tEnd),
-    endpoint_ms: CALL.endpointMs || null, endpoint: CALL.endpointWhy || 'classic',
-    brain: brainOk() ? 1 : 0 };
-  CALL.tEnd = CALL.tStt = CALL.tTok = CALL.tSent = CALL.tAud = 0; CALL.endpointMs = 0; CALL.endpointWhy = '';
-  fetch('/api/metrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) }).catch(() => {});
-}
-function callFeed(t, row) {   // message.delta hook
-  if (!CALL || !CALL.tts || !t) return;
-  if (CALL.st !== 'think' && CALL.st !== 'speak') return;   // barge captured a new utterance: stay quiet
-  /* Turn stamp: prompt.submit returns user_row_id; events carry it. A superseded
-   * (merged/barge-interrupted) turn's reply must never open the voice for the NEW
-   * question — that race made the agent answer an old fragment while CALL thought
-   * it was waiting for the merged one. */
-  if (CALL.row != null && row != null && String(row) !== String(CALL.row)) return;
-  if (!CALL.tTok && CALL.tSent) CALL.tTok = performance.now();
-  if (!CALL.sp) callOpenSpeak();
-  if (CALL.sp) spSend(CALL.sp, { text: t });
-}
-function callTurnDone(silent, raw) {   // finishStream hook (message.complete / error)
-  if (!CALL) return;
-  /* Interrupt ghost: session.interrupt (or a queued-over run) makes the
-   * superseded turn complete with EMPTY text — and it can land SECONDS after
-   * the merged resubmit (measured 4.6 s), so a time window cannot catch it.
-   * Any empty-text completion while we still await OUR reply is a ghost:
-   * honouring it relistens and the real reply arrives deaf (this was the
-   * brain-mode deadlock). Real empty replies are caught by the 25 s THINK
-   * guard in callSend. */
-  if (!silent && !String(raw || '').trim() && CALL.st === 'think' && CALL.lastSent) return;
-  CALL.turnDone = true;
-  if (CALL.sp) {
-    CALL.sp.doneSent = true; spSend(CALL.sp, { done: true });
-    const sp = CALL.sp;
-    setTimeout(() => {   // reply finished but audio never started → don't hang in THINK
-      if (CALL && CALL.sp === sp && !sp.started) { spClose(sp); if (CALL.st === 'think') callRelisten(); }
-    }, 4000);
-  } else if (CALL.tts && !silent && raw && CALL.st === 'think') {
-    callOpenSpeak();                                   // no deltas streamed (tool-only turn, race): speak the whole reply
-    if (CALL.sp) { spSend(CALL.sp, { text: raw }); CALL.sp.doneSent = true; spSend(CALL.sp, { done: true }); }
-  } else if (CALL.st === 'think') {
-    callMetric();
-    callRelisten();                                    // tts off or empty reply: straight back to listening
-  }
-}
-function doBarge() {
-  if (!CALL || !CALL.sp) return;
-  spSend(CALL.sp, { stop: true });                     // server aborts synthesis on this frame
-  for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} }
-  callLine('sys', '⏹ speaking stopped');
-  spClose(CALL.sp);
-  CALL.frames = CALL.pre.slice(); CALL.pre = [];       // keep the interrupting lead-in
-  CALL.active = true; CALL.voicedMs = CALL.bargeMs; CALL.silentMs = 0; CALL.hot = 0; CALL.bargeMs = 0;
-  CALL.st = 'listen'; $('callStatus').textContent = 'Go ahead…';
-}
-
-/* -------- call controls -------- */
-$('btnCall').onclick = () => (CALL ? endCall('ended') : startCall());
-$('callEnd').onclick = () => endCall('ended');
-$('callMute').onclick = () => {
-  if (!CALL) return;
-  CALL.muted = !CALL.muted;
-  $('callMute').classList.toggle('off', CALL.muted);
-  $('callMute').textContent = CALL.muted ? '🔇' : '🎙️';
-  if (CALL.muted) { CALL.frames = null; CALL.active = false; CALL.pre = []; if (CALL.st === 'listen') callState('muted'); }
-  else if (CALL.st === 'muted') callRelisten();
-};
-$('callThink').onclick = async () => {
-  if (!CALL) return;
-  const next = CALL.think === 'low' ? 'none' : 'low';
-  const ok = await callReasoningSet(next);
-  toast(ok ? ('call: ' + (next === 'low' ? '🧠 thinking on' : '⚡ thinking off')) : 'could not change thinking mode');
-};
-$('callSpk').onclick = () => {
-  if (!CALL) return;
-  CALL.tts = !CALL.tts;
-  $('callSpk').classList.toggle('off', !CALL.tts);
-  $('callSpk').textContent = CALL.tts ? '🔊' : '🔈';
-  if (!CALL.tts && CALL.st === 'speak' && CALL.sp) { spSend(CALL.sp, { stop: true }); for (const s of CALL.sp.srcs) { try { s.stop(); } catch (e) {} } spClose(CALL.sp); callRelisten(); }
-};
-/* Push-to-talk: hold the ⏺ button (or Space) while a call is live. Needs the
- * turn brain; with the classic loop it is unavailable (toast says so). */
-(() => {
-  const b = $('callPtt');
-  const on = () => { if (CALL && !brainOk()) toast('Push-to-talk needs the turn brain (voice settings 🎛️)'); pttStart(); b.style.borderColor = '#ff6b6b'; };
-  const off = () => { pttEnd(); b.style.borderColor = ''; };
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture && b.setPointerCapture(e.pointerId); on(); });
-  b.addEventListener('pointerup', off);
-  b.addEventListener('pointercancel', off);
-  b.addEventListener('lostpointercapture', off);
-  document.addEventListener('keydown', (e) => {
-    if (!CALL || e.code !== 'Space' || e.repeat) return;
-    const t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    e.preventDefault(); on();
-  });
-  document.addEventListener('keyup', (e) => { if (CALL && e.code === 'Space') { e.preventDefault(); off(); } });
-})();
-$('callLayer').addEventListener('pointerdown', (e) => {
-  if (!CALL || CALL.st !== 'speak') return;
-  if (!(e.target === $('callLayer') || e.target.id === 'callRing' || e.target.id === 'callDot')) return;
-  brainOk() ? brainBarge() : doBarge();
-});
-
-$('btnMic').onclick = () => startVoice();
-$('voiceDone').onclick = () => stopVoice(false);
-$('voiceCancel').onclick = () => cancelVoice();
-$('voiceAuto').onclick = () => {
-  const on = !($('voiceAuto').classList.contains('on'));
-  $('voiceAuto').classList.toggle('on', on);
-  $('voiceAuto').textContent = 'auto-send ' + (on ? 'on' : 'off');
-  localStorage.setItem('hc_vauto', on ? '1' : '0');
-  if (V) V.autoSend = on;
-};
-$('voiceHF').onclick = () => {
-  vHf = !vHf;
-  localStorage.setItem('hc_vhf', vHf ? '1' : '0');
-  $('voiceHF').classList.toggle('on', vHf);
-  if (vHf && !V) startVoice(); else if (!vHf) { clearTimeout(vHfTimer); }
-};
-$('voiceHF').classList.toggle('on', vHf);
-S.autoSpeak = vPref('autospeak', false);
-function paintSpeakBtn() { $('btnSpeak').classList.toggle('on', S.autoSpeak);
-  $('btnSpeak').title = S.autoSpeak ? 'Auto-speaking replies (click for silent)' : 'Auto-speak replies (click to enable)'; }
-paintSpeakBtn();
-$('btnSpeak').onclick = () => { S.autoSpeak = !S.autoSpeak; localStorage.setItem('hc_autospeak', S.autoSpeak ? '1' : '0'); paintSpeakBtn(); if (!S.autoSpeak) stopSpeak(); };
-/* -------- voice picker (TTS speaker) -------- qwentts.cpp server speakers.
- * Applied via PUT /api/config (gateway deep-merge; TTS reloads per request —
- * hot swap, no restart). Popover + select are in the topbar markup. */
-const VOICES = ['serena', 'vivian', 'uncle_fu', 'ryan', 'aiden', 'ono_anna', 'sohee', 'eric', 'dylan'];
-(function voicePicker() {
-  const pop = $('voicePop'), sel = $('voiceSel'), btn = $('btnVoice');
-  if (!pop || !sel || !btn) return;
-  sel.innerHTML = VOICES.map((v) => `<option value="${v}">${v.replace(/_/g, ' ')}</option>`).join('');
-  fetch('/api/config').then((r) => (r.ok ? r.json() : {})).then((cfg) => {
-    const t = (cfg && (cfg.config || cfg) || {}).tts || {};
-    const v = String(t.voice || (t.qwen3 || {}).voice || '').toLowerCase();
-    if (VOICES.includes(v)) sel.value = v;
-  }).catch(() => {});
-  btn.style.display = '';
-  btn.onclick = () => {
-    pop.hidden = !pop.hidden;
-    if (!pop.hidden) { try { history.pushState({ hc: 'pop' }, ''); S.popSent = true; } catch (e) {} }
-    else if (S.popSent) { S.popSent = false; try { history.back(); } catch (e) {} }
-  };
-  $('voiceClose').onclick = () => { if (S.popSent) { S.popSent = false; try { history.back(); } catch (e) {} } pop.hidden = true; };
-  /* native-Back: popstate ends the topmost layer — call first, then the popover.
-   * endCall('back') must NOT history.back() itself (the entry is already popped). */
-  window.addEventListener('popstate', () => {
-    if (CALL) { endCall('back'); return; }
-    if (pop && !pop.hidden && S.popSent) { S.popSent = false; pop.hidden = true; }
-  });
-  $('voiceTest').onclick = () => speakText('Okay, this is how I sound now.', null);
-  const tog = $('brainTog');
-  if (tog) {
-    try { tog.checked = localStorage.getItem('hc_brain') !== '0'; } catch (e) { tog.checked = true; }
-    tog.onchange = () => {
-      try { localStorage.setItem('hc_brain', tog.checked ? '1' : '0'); } catch (e) {}
-      toast(tog.checked ? 'Turn brain on — applies to the next call'
-                        : 'Turn brain off — classic endpointing on the next call');
-    };
-  }
-  sel.onchange = async () => {
-    try {
-      const r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: { tts: { provider: 'qwen3', voice: sel.value } } }) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      toast('Voice set: ' + sel.value.replace(/_/g, ' '));
-      speakText('Okay, this is how I sound now.', null);
-    } catch (e) { toast('Could not change voice: ' + (e.message || e)); }
-  };
-})();
-document.addEventListener('pointerdown', function vUnlock() {
-  try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='); a.volume = 0; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
-}, { once: true });
-
 function paintThinkBtn() { $('btnThink').classList.toggle('on', S.thinkOn); 
   $('btnThink').title = S.thinkOn ? 'Streaming thinking (click to hide)' : 'Show thinking (click to stream)'; }
 async function applyThinking(sid) {
@@ -2343,7 +1133,6 @@ $('sesslist').addEventListener('scroll', () => {
 async function openSession(row) {
   if (isMobile()) closeNav();
   finishStream(true);
-  stopSpeak();
   clearAttachmentChips();
   const gen = ++S.viewGen;
   S.active = { sid: null, key: row.id, title: row.title };
@@ -2759,7 +1548,6 @@ async function send() {
   try {
     const res = await submitRehydrating(sendText, (text || sendText).slice(0, 60));
     S.freshSid = null;                  // first real turn: session.info is now ground truth
-    if (window.CALL) CALL.row = res?.user_row_id ?? null;   // turn stamp for callFeed/callTurnDone
     S.sentAttachments = []; renderAttachments();   // consumed by the turn: chips fade out
     // Mid-turn sends don't block: the gateway applies display.busy_input_mode
     // (interrupt → the live turn redirects with these words; steer → injected at
@@ -3103,12 +1891,6 @@ refreshSend();
   } catch {}
   connectWS();
   loadSessions();
-  /* PWA shortcut "/?call=1": launcher long-press on the Hermes icon starts a
-   * call straight away. Clean the URL first so a later reload doesn't re-dial. */
-  if (new URLSearchParams(location.search).has('call')) {
-    try { history.replaceState({}, '', location.pathname); } catch (e) {}
-    setTimeout(() => { if (!CALL && window.startCall) startCall(); }, 900);
-  }
 })();
 setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refresh
 // round 8b: TRUE working signal. REST is_active is a 300s recency window (stays true up
@@ -3138,7 +1920,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
  * refresh the session list immediately. */
 let _verCheckAt = 0;
 async function checkBuild(manual) {
-  if (CALL) return;   // NEVER reload out from under a live call — resurrect later
   const now = Date.now();
   if (!manual && now - _verCheckAt < 60000) return;   // min 60s between polls
   _verCheckAt = now;
@@ -3197,7 +1978,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
   try {
     if (!localStorage.getItem('hc_install_hint')) {
       localStorage.setItem('hc_install_hint', '1');
-      setTimeout(() => { try { toast('Tip: tap 📲 to install Hermes as an app — calls then survive tab-switching on phones'); } catch (_) {} }, 6000);
+      setTimeout(() => { try { toast('Tip: tap 📲 to install Hermes for full-screen chat and reply notifications'); } catch (_) {} }, 6000);
     }
   } catch (_) {}
 });
@@ -3285,7 +2066,7 @@ if ($('bellTest')) $('bellTest').onclick = async () => {
   catch (e) { toast('test failed: ' + (e && e.message || e)); }
 };
 
-/* deep link: /?session=<id> from a notification click (and ?call=1 shortcut) */
+/* deep link: /?session=<id> from a notification click */
 (function deeplinkSession() {
   const q = new URLSearchParams(location.search);
   const target = q.get('session');

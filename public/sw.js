@@ -1,7 +1,7 @@
 /* hermes-lan-chat service worker — PWA shell + web push (mirrors the
  * tapo-viewer PWA pattern, 11-15).
- * Hard rule: NEVER touches /api, /ws, /gate, voice paths — every byte of
- * session/voice/auth traffic stays network-direct. Only the static shell is
+ * Hard rule: NEVER touches /api, /ws, /gate, auth paths — every byte of
+ * session/auth traffic stays network-direct. Only the static shell is
  * cached; navigations are network-first with a cached-index offline fallback.
  * v2 adds push + notificationclick + SKIP_WAITING. */
 const CACHE = 'hermes-chat-v2';
