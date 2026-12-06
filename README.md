@@ -1155,3 +1155,12 @@ still match, PWA/push and mobile composer fit intact, zero page errors. Probe
 sessions deleted: the gateway now requires a revision fence for session deletion
 (`request_id` + `expected_revision/expected_generation`), otherwise it answers 409
 `client_upgrade_required`.
+
+Follow-up (same day): Android Auto still showed the app as a media source because
+the service worker cached `/manifest.webmanifest` **cache-first** — the already-installed
+WebAPK could keep the old voice manifest and shell indefinitely. `public/sw.js` is now
+cache name `hermes-chat-v3` (activate deletes the v2 cache) and the manifest is no
+longer in `SHELL_URLS`, so manifest metadata always re-fetches. Phone side: launch the
+PWA once online, then uncheck it under Settings → Connected devices → Android Auto →
+Customize launcher (and turn off Suggested apps); if still listed, uninstall/reinstall
+the home-screen PWA to regenerate the WebAPK.

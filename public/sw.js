@@ -3,11 +3,10 @@
  * Hard rule: NEVER touches /api, /ws, /gate, auth paths — every byte of
  * session/auth traffic stays network-direct. Only the static shell is
  * cached; navigations are network-first with a cached-index offline fallback.
- * v2 adds push + notificationclick + SKIP_WAITING. */
-const CACHE = 'hermes-chat-v2';
+ * v3: voice removed; manifest no longer precached (metadata must re-fetch). */
+const CACHE = 'hermes-chat-v3';
 const SHELL_URLS = [
   '/',
-  '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
   '/icon-maskable-512.png',
