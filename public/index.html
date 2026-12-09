@@ -1552,6 +1552,7 @@ async function send() {
   stream.appendChild(node); scrollDown();
   $('turnHint').textContent = 'starting…';
   lastActiveEvt = Date.now();   // watchdog clock starts at admission, not at the previous turn's last event
+  const wasLive = !!S.streaming;      // was a turn already streaming HERE when this was admitted?
   try {
     const res = await submitRehydrating(sendText, (text || sendText).slice(0, 60));
     S.freshSid = null;                  // first real turn: session.info is now ground truth
@@ -1561,6 +1562,11 @@ async function send() {
     // the next tool boundary; queue/compression → runs as the next turn). Render
     // what actually happened so the message never looks lost.
     const st = res?.status;
+    // 1.0.0 prompt.submit answers with a canonical admission receipt
+    // ({admission_id, ref, sequence, status, authority_epoch, execution_generation}).
+    // There status 'queued' means "accepted and queued for execution" — the normal
+    // answer to ANY submit — not the pre-1.0 "behind a running turn".
+    const receipt = !!(res && res.admission_id);
     if (st === 'steered' || st === 'redirected') {
       $('turnHint').textContent = 'Hermes is thinking…';
       sysNote(st === 'steered' ? '↪ steered into the live turn' : '↪ redirected the live turn');
@@ -1576,8 +1582,12 @@ async function send() {
         S.liveMsg = null;
       }
     } else if (st === 'queued') {
-      $('turnHint').textContent = 'queued — runs after this turn';
-      sysNote('⏳ queued — runs as soon as this turn finishes');
+      if (receipt && !wasLive) {          // normal admission on an idle session: no banner
+        $('turnHint').textContent = 'starting…';
+      } else {
+        $('turnHint').textContent = 'queued — runs after this turn';
+        sysNote('⏳ queued — runs as soon as this turn finishes');
+      }
     } else if (st === 'rejected') {
       // Wire contract: delivered=false → the client may re-admit once.
       $('turnHint').textContent = 'starting…';
@@ -1594,7 +1604,7 @@ async function send() {
           sysNote('⚠ still not delivered — press send again');
         }
       }, 1500);
-    } else if (st && st !== 'streaming' && st !== 'working' && st !== 'spawning') {
+    } else if (st && st !== 'streaming' && st !== 'working' && st !== 'spawning' && st !== 'started' && st !== 'terminal') {
       // Unknown status: never let the message look silently swallowed.
       $('turnHint').textContent = '';
       sysNote('⚠ gateway status "' + st + '" — if no reply follows, send again');

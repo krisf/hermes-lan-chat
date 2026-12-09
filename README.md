@@ -1185,6 +1185,11 @@ dispatcher, which validates params against a CLOSED set and refuses unknown keys
 - Stop: `session.interrupt` now needs `execution_generation` (kept from resume/mutate results).
 - `session.close` no longer exists on the owner — removed; DELETE's own revision fence is
   the lease path.
+- `prompt.submit` now answers with a canonical ADMISSION receipt
+  (`admission_id, ref, sequence, status, authority_epoch, execution_generation`).
+  Its `status:'queued'` means "accepted, queued for execution" — the normal answer to
+  every submit — NOT the pre-1.0 "behind a running turn". The client only shows the
+  "⏳ queued" note on a receipt when a turn was already streaming in this tab.
 
 `mutateSession(key, operation, payload)` in `public/index.html` owns the fence + one retry
 on `revision_conflict`/`stale_generation` (same `request_id`, so the receipt makes the retry
