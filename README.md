@@ -1164,3 +1164,30 @@ longer in `SHELL_URLS`, so manifest metadata always re-fetches. Phone side: laun
 PWA once online, then uncheck it under Settings → Connected devices → Android Auto →
 Customize launcher (and turn off Suggested apps); if still listed, uninstall/reinstall
 the home-screen PWA to regenerate the WebAPK.
+
+## Gateway 1.0.0 canonical-contract migration (2026-12-09)
+
+`hermes serve` 1.0.0 routes the chat socket through the canonical session-authority
+dispatcher, which validates params against a CLOSED set and refuses unknown keys with
+`4001 invalid_params`. Clicking any session failed with `could not open: invalid_params`:
+
+- `session.resume` sent `close_on_disconnect` — not in `CanonicalResumeParams` → refused.
+  Dropped (the canonical resume is persistent either way).
+- `session.create` sent `source:'web'` — the enum is now `cli|tui|gui|acp|tool|oneshot`.
+  Now `source:'gui'`; `close_on_disconnect` dropped there too.
+- Model picks: `config.set key=model` is refused with `use_session_mutation_model`.
+  Now `session.mutate {operation:'model', payload:{model, provider}}` with
+  `request_id` + `expected_revision` + `expected_generation`.
+- Effort: `config.set key=reasoning` → `session.mutate {operation:'reasoning', payload:{effort}}`.
+- Thinking display: `config.set {key:'show_reasoning', value:<bool>}`.
+- Branch: `session.branch_stored` → `session.mutate {operation:'branch'}` on the PARENT,
+  then `session.resume` the returned `branched_session_id`.
+- Stop: `session.interrupt` now needs `execution_generation` (kept from resume/mutate results).
+- `session.close` no longer exists on the owner — removed; DELETE's own revision fence is
+  the lease path.
+
+`mutateSession(key, operation, payload)` in `public/index.html` owns the fence + one retry
+on `revision_conflict`/`stale_generation` (same `request_id`, so the receipt makes the retry
+idempotent). Verified 2026-12-09 in a real browser: open/new/send, model switch, effort,
+thinking toggle, branch, rename, pin, delete, stop — all green, zero page errors, probe
+sessions deleted with the fence.

@@ -921,14 +921,17 @@ async function setModel(pick) {
   if (key) S.picks[key] = pick;
   if (!S.active?.sid) { S.pickModel = pick; setSelectModel(pick, pick); return; }  // applied when the session mints
   try {
-    let r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid });
-    if (r?.confirm_required && !confirm(r.confirm_message || 'Switch model?')) return;
-    if (r?.confirm_required) r = await rpc('config.set', { key: 'model', value: MODELS[pick], session_id: S.active.sid, confirm_expensive_model: true });
-    if (r?.value) {
+    // Gateway 1.0.0: a model pick is the revision-fenced session.mutate operation,
+    // never a config write (config.set key=model is refused: use_session_mutation_model).
+    const spec = String(MODELS[pick]).split(/\s+/);
+    const payload = { model: spec[0] };
+    if (spec[1] === '--provider' && spec[2]) payload.provider = spec[2];
+    const r = await mutateSession(key, 'model', payload);
+    if (r) {
       if (key && S.picks[key] !== pick) return;   // a newer pick superseded this in-flight switch — never clobber it
       S.pickModel = pick; if (key) S.picks[key] = pick;
       // only repaint the picker if the user is still viewing the session this response belongs to
-      if (S.active?.key === key) { S.active.model = String(r.value).split(' ')[0]; applySessionInfo({ model: S.active.model }); }
+      if (S.active?.key === key) { S.active.model = String(r.model || payload.model); applySessionInfo({ model: S.active.model }); }
     }
     const suffix = ' · model → ' + pick;
     if (!$('topMeta').textContent.endsWith(suffix)) $('topMeta').textContent += suffix;
@@ -951,8 +954,7 @@ function setEffort(level) {
   const cat = effortCat(model);
   if (!cat.levels.includes(level)) level = cat.def;
   if (key) S.efforts[key] = level; else S.pickEffort = level;
-  const sid = S.active?.sid;
-  if (sid) rpc('config.set', { key:'reasoning', value:level, session_id:sid }, 8000).catch(() => {});
+  if (key) mutateSession(key, 'reasoning', { effort: level }).catch(() => {});
   populateEffort(model, level);
 }
 // On a USER model switch the old level may be incompatible with the new route → reset to the
@@ -961,8 +963,7 @@ function applyEffortDefault(model) {
   const key = S.active?.key;
   const def = effortCat(model).def;
   if (key) S.efforts[key] = def; else S.pickEffort = def;
-  const sid = S.active?.sid;
-  if (sid) rpc('config.set', { key:'reasoning', value:def, session_id:sid }, 8000).catch(() => {});
+  if (key) mutateSession(key, 'reasoning', { effort: def }).catch(() => {});
   populateEffort(model, def);
 }
 $('effortSel').onchange = () => setEffort($('effortSel').value);
@@ -980,7 +981,7 @@ function paintThinkBtn() { $('btnThink').classList.toggle('on', S.thinkOn);
   $('btnThink').title = S.thinkOn ? 'Streaming thinking (click to hide)' : 'Show thinking (click to stream)'; }
 async function applyThinking(sid) {
   if (!sid) return;
-  try { await rpc('config.set', { key: 'reasoning', value: S.thinkOn ? 'show' : 'hide', session_id: sid }); }
+  try { await rpc('config.set', { key: 'show_reasoning', value: !!S.thinkOn, session_id: sid }); }
   catch { /* pre-session or older gateway: deltas stay hidden */ }
 }
 
@@ -1143,9 +1144,10 @@ async function openSession(row) {
   renderSessions();
   stream.innerHTML = '<div style="text-align:center;color:var(--faint);padding:30px">loading…</div>';
   try {
-    const r = await rpc('session.resume', { session_id: row.id, defer_history: true, omit_messages: true, close_on_disconnect: false });
+    const r = await rpc('session.resume', { session_id: row.id, defer_history: true, omit_messages: true });
     if (gen !== S.viewGen) return;                     // user switched away mid-resume
     S.active.sid = r.session_id;
+    S.active.gen = r.execution_generation ?? 0;   // canonical interrupt fence
     S.mySids.add(r.session_id); S.myKeys.add(row.id);
     S.subs.clear(); S.failedSubs = []; renderTray();
     if (S.picks[row.id]) S.pickModel = S.picks[row.id];   // this chat's pick survives reconnect/replay; Edit-3 guard re-applies it if resume reports a stale default
@@ -1259,8 +1261,9 @@ async function newSession() {
   try {
     finishStream(true);
     clearAttachmentChips();
-    const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+    const r = await rpc('session.create', { source: 'gui' });
     S.active = { sid: r.session_id, key: r.stored_session_id, title: null };
+    S.active.gen = r.execution_generation ?? 0;
     S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
     S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
     S.subs.clear(); S.failedSubs = []; renderTray();
@@ -1312,12 +1315,13 @@ async function rehydrateActive(force) {
   if (S.streaming && !force) return S.active.sid;   // events flowing = runtime alive; never disturb a live turn
   const gen = S.viewGen;
   try {
-    const r = await rpc('session.resume', { session_id: S.active.key, defer_history: true, omit_messages: true, close_on_disconnect: false });
+    const r = await rpc('session.resume', { session_id: S.active.key, defer_history: true, omit_messages: true });
     if (gen !== S.viewGen) return null;             // user switched chats mid-resume
     if (r.session_id && r.session_id !== S.active.sid) {
       S.mySids.add(r.session_id);
       S.active.sid = r.session_id;
     }
+    S.active.gen = r.execution_generation ?? S.active.gen ?? 0;
     // Live-turn state sync (11-21): resume reports status 'working' while a
     // turn is in flight. Restore the running UI on attach; if a FORCED
     // reattach finds the turn finished (a socket blip ate the complete
@@ -1409,13 +1413,14 @@ async function settleLeaseFork() {
   stream.appendChild(b); scrollDown();
   let r;
   try {
-    r = await rpc('session.branch_stored', { parent_session_id: f.key, source: 'web' });
+    r = await branchStored(f.key);
   } catch (e) {
     b.remove(); leaseBubble('This chat is open in another Hermes window. Fork failed: ' + e.message);
     return;
   }
   const parentTitle = S.active.title || $('topTitle').textContent;
   S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+  S.active.gen = r.gen ?? 0;
   // persist the branch title: the stored row can keep a NULL title (shows as
   // preview-text/Untitled in list + search). Fenced PATCH; failure is harmless.
   if (!(r.info && r.info.title) && r.stored_session_id) { try { await sessionFetch(r.stored_session_id, 'PATCH', { title: (parentTitle || 'branch') + ' (branch)' }); } catch {} }
@@ -1462,9 +1467,10 @@ async function forkCurrent(btn) {
   const parent = S.active?.key; if (!parent) return;
   btn.disabled = true; btn.textContent = 'forking…';
   try {
-    const r = await rpc('session.branch_stored', { parent_session_id: parent, source: 'web' });
+    const r = await branchStored(parent);
     const parentTitle = S.active.title || $('topTitle').textContent;
     S.active = { sid: r.session_id, key: r.stored_session_id, title: (parentTitle || 'branch') + ' (branch)' };
+    S.active.gen = r.gen ?? 0;
     // persist the branch title: the stored row can keep a NULL title (shows as
     // preview-text/Untitled in list + search). Fenced PATCH; failure is harmless.
     if (!(r.info && r.info.title) && r.stored_session_id) { try { await sessionFetch(r.stored_session_id, 'PATCH', { title: (parentTitle || 'branch') + ' (branch)' }); } catch {} }
@@ -1493,9 +1499,10 @@ async function send() {
   if (!S.active || !S.active.sid) { // lazily mint the session on first message
     S.leaseFork = null;             // fresh session: an armed fork from the old chat is dead
     try {
-      const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+      const r = await rpc('session.create', { source: 'gui' });
       S.active = S.active || {};
       S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
+      S.active.gen = r.execution_generation ?? 0;
       S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
     S.freshSid = r.session_id;          // minted here: default-model events are stale (see applySessionInfo)
       // NOTE: deliberately NOT calling applySessionInfo here — a minted session's
@@ -1523,7 +1530,7 @@ async function send() {
     const eWant = (ek && S.efforts[ek]) || S.pickEffort || effortCat(want).def;
     const eff = populateEffort(want, eWant);
     if (ek) S.efforts[ek] = eff;
-    if (S.active?.sid) rpc('config.set', { key:'reasoning', value:eff, session_id:S.active.sid }, 8000).catch(() => {}); }
+    if (S.active?.key) mutateSession(S.active.key, 'reasoning', { effort: eff }).catch(() => {}); }
   // queued attachments: ensure THIS sid's gateway queue holds them, then send
   let sendText = text;
   if (S.attachments.length) {
@@ -1703,7 +1710,7 @@ function consumeRefs() {                       // staged files must ride inside 
 async function ensureSidForAttach() {
   if (S.active?.sid) return true;
   try {
-    const r = await rpc('session.create', { source: 'web', close_on_disconnect: false });
+    const r = await rpc('session.create', { source: 'gui' });
     S.active = S.active || {};
     S.active.sid = r.session_id; S.active.key = r.stored_session_id; S.active.title = S.active.title || null;
     S.mySids.add(r.session_id); if (r.stored_session_id) S.myKeys.add(r.stored_session_id);
@@ -1769,7 +1776,7 @@ $('scrim').onclick = closeNav;
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
 $('btnStop').onclick = async () => {
   if (!S.active?.sid) return;
-  try { await rpc('session.interrupt', { session_id: S.active.sid }); } catch {}
+  try { await rpc('session.interrupt', { session_id: S.active.sid, execution_generation: S.active.gen ?? 0 }); } catch {}
   $('turnHint').textContent = 'interrupted';
 };
 /* Session-mutation fence (backend 11-x): every DELETE/PATCH on /api/sessions
@@ -1799,6 +1806,32 @@ async function sessionFetch(id, method, body) {
   }
   return res;
 }
+/* Gateway 1.0.0 canonical mutations. Model picks, reasoning effort and branches are
+ * revision-fenced session.mutate operations (config.set key=model is refused with
+ * use_session_mutation_model). One retry with fresh counters on a fence conflict —
+ * the request_id receipt makes the replay idempotent. */
+async function mutateSession(key, operation, payload) {
+  const request_id = rid();
+  const call = async (f) => rpc('session.mutate', {
+    session_id: key, request_id, operation, payload,
+    expected_revision: f.expected_revision, expected_generation: f.expected_generation,
+  }, 30000);
+  const note = (r) => { if (r && typeof r.execution_generation === 'number' && S.active?.key === key) S.active.gen = r.execution_generation; return r; };
+  try { return note(await call(await rowFence(key))); }
+  catch (e) {
+    const m = String(e && e.message || e);
+    if (m === 'revision_conflict' || m === 'stale_generation') return note(await call(await rowFence(key)));
+    throw e;
+  }
+}
+/* Branch = mutate the PARENT (operation=branch), then resume the child so the caller
+ * still gets the legacy {session_id, stored_session_id, info} shape. */
+async function branchStored(parentKey) {
+  const r = await mutateSession(parentKey, 'branch', {});
+  const child = r.branched_session_id || r.session_id;
+  const res = await rpc('session.resume', { session_id: child, defer_history: true, omit_messages: true });
+  return { session_id: res.session_id, stored_session_id: child, info: res.info, gen: res.execution_generation ?? 0 };
+}
 $('btnRename').onclick = async () => {
   const t = prompt('Session title:', S.active?.title || $('topTitle').textContent);
   if (!t) return;
@@ -1812,9 +1845,8 @@ $('btnPin').onclick = () => {
 $('btnDel').onclick = async () => {
   if (!confirm('Delete this session for good (also disappears from the desktop)?')) return;
   const key = S.active?.key, sid = S.active?.sid;
-  // A chat still LIVE on a socket holds its own delete lease: close our runtime
-  // copy first (best effort) so deleting the chat you are sitting in works.
-  if (sid) { try { await rpc('session.close', { session_id: sid }); } catch {} }
+  // Gateway 1.0.0 has no session.close: the DELETE mutation's own fence is the
+  // lease path (a chat still busy elsewhere refuses with session_busy).
   let res;
   try { res = await sessionFetch(key, 'DELETE'); }
   catch (e) { leaseBubble('delete failed: ' + e.message); return; }
