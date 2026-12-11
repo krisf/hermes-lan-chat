@@ -394,9 +394,17 @@ const S = {
   thinkOn: localStorage.getItem('lanthink') !== '0',
   picks: {},                           // session key -> user's explicit model pick (survives reconnect/replay)
   efforts: {},                         // session key -> authoritative reasoning-effort pick (mirrors picks)
+  effUser: {},                         // session key -> level the USER chose (beats a stale session.info 'Auto')
   pickEffort: null,                    // pre-mint effort intent (mirrors pickModel)
   localAuto: null,                     // /api/local-model → {available,model}; proxy resolves the local pick
 };
+// Private Local Inference runs the plain alias (control vector OFF) and, when the
+// engine serves it, a `:auto` sibling of the SAME weights with the control vector
+// applied automatically. 'Auto' is an effort-level choice in the selector; it maps
+// to that served id, everything else maps back to the plain alias.
+const LOCAL_PICK = 'qwen3.8-27b-local';
+const LOCAL_AUTO = 'qwen3.8-27b-local:auto';
+const isAutoVariant = (m) => /:auto$/i.test(String(m || ''));
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
   // model id, so a dead :8180 silently reroutes the session to metered OpenRouter.
@@ -424,12 +432,12 @@ function modelLabel(pick) {
 // Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24).
 // Highest compatible = max for all four = the default. Levels not listed here 400 on that route.
 const EFFORTS = {
-  'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
+  'qwen3.8-27b-local':        { levels: ['auto','none','minimal','high','max'],   def: 'max' },
   'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
   'qwen4-max':                { levels: ['none','low','medium','high','max'],     def: 'max' },
   'deepseek-v4.1-flash-1017': { levels: ['none','low','medium','high','max'],     def: 'max' },
 };
-const EFFORT_LABELS = { none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
+const EFFORT_LABELS = { auto:'Auto', none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
 const effortCat = (m) => EFFORTS[m] || { levels:['none','low','medium','high','max'], def:'max' };
 const $ = (id) => document.getElementById(id);
 const stream = $('stream');
@@ -889,12 +897,15 @@ function applySessionInfo(info) {
     return;
   }
   S.active.model = m;
+  // The served ':auto' variant means control-vector auto — but never let a stale
+  // session.info undo a level the user just picked (intent beats a racing report).
+  if (isAutoVariant(m) && !S.effUser[S.active.key]) S.efforts[S.active.key] = 'auto';
   /* Local pick → auto route whenever the engine serves it. The relay rewrites
    * an explicit pick; this covers sessions that OPEN on the plain alias
    * (fresh mint, resume, reconnect) so they don't stay on the stock path just
    * because the user never touched the picker. Once per runtime sid; when the
    * route is absent the proxy answers with the alias and nothing changes. */
-  if (pick === 'qwen3.8-27b-local' && S.localAuto && S.localAuto.available
+  if (pick === LOCAL_PICK && S.efforts[S.active.key] !== 'auto' && S.localAuto && S.localAuto.available
       && String(m) !== String(S.localAuto.model || '')
       && S.active._autolocal !== S.active.sid) {
     S.active._autolocal = S.active.sid;
@@ -911,7 +922,7 @@ function applySessionInfo(info) {
   S.pickModel = pick;                   // remembered choice follows the session we're looking at
   $('modelTag').textContent = modelLabel(pick) || pick;
 }
-async function setModel(pick) {
+async function setModel(pick, opts) {
   if (!MODELS[pick]) return;            // '__other' placeholder is not a model
   const key = S.active?.key;
   // Intent is authoritative the instant it is chosen — BEFORE any await (r6b):
@@ -924,7 +935,10 @@ async function setModel(pick) {
     // Gateway 1.0.0: a model pick is the revision-fenced session.mutate operation,
     // never a config write (config.set key=model is refused: use_session_mutation_model).
     const spec = String(MODELS[pick]).split(/\s+/);
-    const payload = { model: spec[0] };
+    let wire = spec[0];
+    if (pick === LOCAL_PICK && (!opts || !opts.model) && key && S.efforts[key] === 'auto') wire = LOCAL_AUTO;
+    if (opts && opts.model) wire = opts.model;      // explicit served id (control-vector variant)
+    const payload = { model: wire };
     if (spec[1] === '--provider' && spec[2]) payload.provider = spec[2];
     const r = await mutateSession(key, 'model', payload);
     if (r) {
@@ -954,8 +968,23 @@ function setEffort(level) {
   const cat = effortCat(model);
   if (!cat.levels.includes(level)) level = cat.def;
   if (key) S.efforts[key] = level; else S.pickEffort = level;
-  if (key) mutateSession(key, 'reasoning', { effort: level }).catch(() => {});
+  if (key) { if (level === 'auto') delete S.effUser[key]; else S.effUser[key] = level; }
   populateEffort(model, level);
+  if (!key || !S.active?.sid) return;            // applied when the session mints
+  if (level === 'auto') {
+    // control-vector auto = the ':auto' served sibling of the same weights
+    if (!isAutoVariant(S.active.model)) {
+      mutateSession(key, 'model', { model: LOCAL_AUTO })
+        .then(() => { if (S.active?.key === key) S.active.model = LOCAL_AUTO; })
+        .catch((e) => { toast('Auto needs the control-vector engine — ' + (e && e.message || e)); });
+    }
+    return;                                      // no reasoning write: Auto is the vector axis
+  }
+  if (isAutoVariant(S.active.model)) {           // leaving Auto: back to the plain alias
+    mutateSession(key, 'model', { model: LOCAL_PICK })
+      .then(() => { if (S.active?.key === key) S.active.model = LOCAL_PICK; }).catch(() => {});
+  }
+  mutateSession(key, 'reasoning', { effort: level }).catch(() => {});
 }
 // On a USER model switch the old level may be incompatible with the new route → reset to the
 // new model's highest compatible default and apply it.
@@ -963,6 +992,7 @@ function applyEffortDefault(model) {
   const key = S.active?.key;
   const def = effortCat(model).def;
   if (key) S.efforts[key] = def; else S.pickEffort = def;
+  if (key) S.effUser[key] = def;              // a model pick re-baselines the user's level
   if (key) mutateSession(key, 'reasoning', { effort: def }).catch(() => {});
   populateEffort(model, def);
 }
@@ -1524,13 +1554,15 @@ async function send() {
   const want = MODELS[intent] ? intent
              : MODELS[S.pickModel] ? S.pickModel
              : MODELS[$('modelSel').value] ? $('modelSel').value : 'qwen3.8-27b-local';
-  const cur = String(S.active?.model || '').toLowerCase();
-  if (cur !== want.toLowerCase()) { try { await setModel(want); } catch {} }
   { const ek = S.active?.key;
-    const eWant = (ek && S.efforts[ek]) || S.pickEffort || effortCat(want).def;
-    const eff = populateEffort(want, eWant);
+    const cat = effortCat(want);
+    const eWant = (ek && S.efforts[ek]) || S.pickEffort || cat.def;
+    const eff = cat.levels.includes(eWant) ? eWant : cat.def;
+    const wantModel = (want === LOCAL_PICK && eff === 'auto') ? LOCAL_AUTO : String(MODELS[want]).split(/\s+/)[0];
+    if (String(S.active?.model || '') !== wantModel) { try { await setModel(want, { model: wantModel }); } catch {} }
     if (ek) S.efforts[ek] = eff;
-    if (S.active?.key) mutateSession(S.active.key, 'reasoning', { effort: eff }).catch(() => {}); }
+    if (eff !== 'auto' && ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
+    populateEffort(want, eff); }
   // queued attachments: ensure THIS sid's gateway queue holds them, then send
   let sendText = text;
   if (S.attachments.length) {
@@ -1912,7 +1944,7 @@ $('btnThink').onclick = async () => {
   paintThinkBtn();
   if (S.active?.sid) await applyThinking(S.active.sid);
 };
-$('modelSel').onchange = async () => { const v = $('modelSel').value; await setModel(v); applyEffortDefault(v); };
+$('modelSel').onchange = async () => { const v = $('modelSel').value; applyEffortDefault(v); await setModel(v); };
 $('bannerAct').onclick = () => $('loginBox').showModal();
 $('loginCancel').onclick = () => $('loginBox').close();
 $('loginGo').onclick = async () => {

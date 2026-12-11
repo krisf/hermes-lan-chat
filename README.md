@@ -1196,3 +1196,21 @@ on `revision_conflict`/`stale_generation` (same `request_id`, so the receipt mak
 idempotent). Verified 2026-12-09 in a real browser: open/new/send, model switch, effort,
 thinking toggle, branch, rename, pin, delete, stop — all green, zero page errors, probe
 sessions deleted with the fence.
+
+## "Auto" effort = control-vector variant (2026-12-09)
+
+Private Local Inference now carries an `Auto` level in the effort selector. It is not a
+reasoning level: selecting it switches the session to the engine's `:auto` served sibling
+of the same weights — `qwen3.8-27b-local:auto` (control vector applied automatically).
+Any other level switches back to the plain `qwen3.8-27b-local` alias (vector off) and sets
+reasoning effort as before.
+
+- The picker still shows one row ("Private Local Inference"); `matchModel()` folds
+  `…:auto` back to that pick so no ⚠ placeholder appears.
+- `S.efforts[key]` records the level and `S.effUser[key]` marks a level the USER chose, so
+  a stale `session.info` carrying the auto model cannot undo a level picked a moment later.
+- `send()` compares the session's exact served id against the variant it should be on
+  (`wantModel`), so an auto chat is never "corrected" back to the plain alias mid-send.
+- Picking a model in the dropdown re-baselines effort to Max (vector off).
+- If the engine has no control-vector config the mutate is refused; a toast names the
+  failure and the rest of the app keeps working.
