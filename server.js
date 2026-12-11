@@ -36,7 +36,7 @@ const BACKEND_URL = new URL(BACKEND);
 /* "Private Local Inference" pick: qwen3.8-27b:auto when the CAST engine serves
  * it, else the qwen3.8-27b-local alias (normal path). The probe hits the same
  * host as the backend on :8180; LLM_MODELS_URL overrides it. */
-const { LOCAL_PICK_MODEL, LOCAL_AUTO_MODEL, autoAvailable, resolvePickModel } = require('./resolve-local-model');
+const { LOCAL_PICK_MODEL, LOCAL_AUTO_MODEL, probeModels, autoAvailable, resolvePickModel } = require('./resolve-local-model');
 const LLM_MODELS_URL = process.env.LLM_MODELS_URL
   || `${BACKEND_URL.protocol}//${BACKEND_URL.hostname}:8180/v1/models`;
 // The backend rejects any Host that isn't the interface it bound to.
@@ -769,10 +769,10 @@ const PASSTHROUGH = {
 async function handleApi(req, res, u) {
   /* Debug/inspection endpoint: what the local pick resolves to right now. */
   if (u.pathname === '/api/local-model' && req.method === 'GET') {
-    let available = false;
-    try { available = await autoAvailable(LLM_MODELS_URL); } catch (_) { available = false; }
-    return json(res, 200, { pick: LOCAL_PICK_MODEL, available,
-                            model: available ? LOCAL_AUTO_MODEL : LOCAL_PICK_MODEL });
+    let info = { available: false, model: LOCAL_PICK_MODEL, served: [] };
+    try { info = await probeModels(LLM_MODELS_URL); } catch (_) { /* engine down: alias */ }
+    return json(res, 200, { pick: LOCAL_PICK_MODEL, available: !!info.available,
+                            model: info.model || LOCAL_PICK_MODEL, served: info.served || [] });
   }
   if (u.pathname.startsWith('/api/push/')) {
     const send = (code, obj) => json(res, code, obj);

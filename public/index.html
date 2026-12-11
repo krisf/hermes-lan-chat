@@ -417,12 +417,24 @@ const MODELS = {
   'deepseek-v4.1-flash-1017':    'deepseek-v4.1-flash-1017 --provider alibaba-token-plan',
 };
 function matchModel(m) {
-  m = String(m || '').toLowerCase();
+  // A ':auto' suffix is the control-vector sibling of the SAME pick — fold it away
+  // before matching, and accept the engine's own checkpoint id (hy4-flash-exl3) for
+  // the local weights. Otherwise the picker cannot place the served id and paints a
+  // spurious '⚠ … → will switch' row.
+  m = String(m || '').toLowerCase().replace(/:auto$/, '');
   if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
   if (m.includes('qwen4-max')) return 'qwen4-max';
   if (m.includes('v4.1-flash-1017')) return 'deepseek-v4.1-flash-1017';
-  if (/qwen3[.-]?8-27b|qwen4exp/.test(m)) return 'qwen3.8-27b-local';
+  if (/qwen3[.-]?8-27b|qwen4exp|hy4-flash-exl3/.test(m)) return 'qwen3.8-27b-local';
   return null;
+}
+// Two served ids are the same session target when they fold to one pick AND agree on
+// the control-vector variant (the engine may answer with its checkpoint id, e.g.
+// hy4-flash-exl3:auto, for a mutation sent as qwen3.8-27b-local:auto).
+function sameServedModel(cur, want) {
+  if (String(cur || '') === String(want || '')) return true;
+  const cp = matchModel(cur), wp = matchModel(want);
+  return !!(cp && wp && cp === wp && isAutoVariant(cur) === isAutoVariant(want));
 }
 // Single source of truth for the footer model tag: the picker's own option text.
 function modelLabel(pick) {
@@ -936,7 +948,10 @@ async function setModel(pick, opts) {
     // never a config write (config.set key=model is refused: use_session_mutation_model).
     const spec = String(MODELS[pick]).split(/\s+/);
     let wire = spec[0];
-    if (pick === LOCAL_PICK && (!opts || !opts.model) && key && S.efforts[key] === 'auto') wire = LOCAL_AUTO;
+    if (pick === LOCAL_PICK && (!opts || !opts.model) && key && S.efforts[key] === 'auto') {
+      // Only ride the control-vector variant when THIS engine actually serves one.
+      wire = (S.localAuto && S.localAuto.available) ? (S.localAuto.model || LOCAL_AUTO) : LOCAL_PICK;
+    }
     if (opts && opts.model) wire = opts.model;      // explicit served id (control-vector variant)
     const payload = { model: wire };
     if (spec[1] === '--provider' && spec[2]) payload.provider = spec[2];
@@ -1558,8 +1573,16 @@ async function send() {
     const cat = effortCat(want);
     const eWant = (ek && S.efforts[ek]) || S.pickEffort || cat.def;
     const eff = cat.levels.includes(eWant) ? eWant : cat.def;
-    const wantModel = (want === LOCAL_PICK && eff === 'auto') ? LOCAL_AUTO : String(MODELS[want]).split(/\s+/)[0];
-    if (String(S.active?.model || '') !== wantModel) { try { await setModel(want, { model: wantModel }); } catch {} }
+    const autoWire = (S.localAuto && S.localAuto.available) ? (S.localAuto.model || LOCAL_AUTO) : LOCAL_PICK;
+    const wantModel = (want === LOCAL_PICK && eff === 'auto') ? autoWire : String(MODELS[want]).split(/\s+/)[0];
+    // An engine swap leaves sessions pinned to an id the new engine does not serve
+    // (hy4-flash-exl3:auto after qwen4 was loaded). sameServedModel folds both to
+    // the local family and would skip the mutate — then the gateway 404s the model
+    // and the global fallback quietly answers from the cloud. Force the rewrite.
+    const curModel = String(S.active?.model || '');
+    const servedIds = (S.localAuto && Array.isArray(S.localAuto.served)) ? S.localAuto.served : null;
+    const staleId = !!(want === LOCAL_PICK && curModel && servedIds && servedIds.length && !servedIds.includes(curModel));
+    if (staleId || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
     if (ek) S.efforts[ek] = eff;
     if (eff !== 'auto' && ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
     populateEffort(want, eff); }
