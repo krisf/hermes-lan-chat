@@ -1215,6 +1215,22 @@ reasoning effort as before.
 - If the engine has no control-vector config the mutate is refused; a toast names the
   failure and the rest of the app keeps working.
 
+## Confirm-gated model picks (`confirmation_required`) — 2026-12-14
+
+The gateway's **selection guards** (cost, data-policy, and the large-context warning) answer
+`session.mutate operation=model` with `status: "confirmation_required"` plus a `confirm` token
+bound to the resolved target AND the session revision — nothing is written until that exact token
+comes back in `payload.confirm`. `mutateSession()` ignored the receipt, so a guarded switch never
+applied: the session kept its old model id and every turn re-sent it.
+
+`mutateSession()` now re-issues the mutate once with `{...payload, confirm: <token>}` on a fresh
+fence, and toasts the guard's `confirm_message` (first line) so the reason is visible.
+
+Observed case (session `local-2022dfb2d396…`, "CVE-2026-142748 assessment for dc01"): a 167k-token
+session pinned to the dead `hy4-flash-exl3:auto` id 404'd three times per turn, the fallback pool
+was exhausted, and the user saw "Your request was not processed." After the fix the same turn
+answered locally in 0.6s (`model=qwen3.8-27b-local`).
+
 ## Control-vector `:auto` removed (2026-12-14, user order)
 
 "Remove all hy4 flash `:auto` control vector accommodation — it's causing issues when

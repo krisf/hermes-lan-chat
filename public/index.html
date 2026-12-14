@@ -1857,17 +1857,31 @@ async function sessionFetch(id, method, body) {
  * the request_id receipt makes the replay idempotent. */
 async function mutateSession(key, operation, payload) {
   const request_id = rid();
-  const call = async (f) => rpc('session.mutate', {
-    session_id: key, request_id, operation, payload,
+  const call = async (p, f) => rpc('session.mutate', {
+    session_id: key, request_id, operation, payload: p,
     expected_revision: f.expected_revision, expected_generation: f.expected_generation,
   }, 30000);
   const note = (r) => { if (r && typeof r.execution_generation === 'number' && S.active?.key === key) S.active.gen = r.execution_generation; return r; };
-  try { return note(await call(await rowFence(key))); }
-  catch (e) {
-    const m = String(e && e.message || e);
-    if (m === 'revision_conflict' || m === 'stale_generation') return note(await call(await rowFence(key)));
-    throw e;
+  const retry = async (p, f) => {
+    try { return await call(p, f); }
+    catch (e) {
+      const m = String(e && e.message || e);
+      if (m === 'revision_conflict' || m === 'stale_generation') return await call(p, await rowFence(key));
+      throw e;
+    }
+  };
+  let r = await retry(payload, await rowFence(key));
+  /* Guarded pick: the selection guards (cost / data-policy / LARGE-CONTEXT switch) answer
+   * `confirmation_required` with a token bound to the resolved target AND the session
+   * revision. Nothing is written until that exact token comes back in payload.confirm —
+   * so ignoring the receipt left the old model id in place and every turn re-404'd it.
+   * Confirm once with a fresh fence, and name the guard in the toast. */
+  if (r && r.status === 'confirmation_required' && r.confirm) {
+    const msg = String(r.confirm_message || '').trim().split('\n')[0];
+    if (msg) toast(msg);
+    r = await retry({ ...payload, confirm: r.confirm }, await rowFence(key));
   }
+  return note(r);
 }
 /* Branch = mutate the PARENT (operation=branch), then resume the child so the caller
  * still gets the legacy {session_id, stored_session_id, info} shape. */
