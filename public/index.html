@@ -394,17 +394,21 @@ const S = {
   thinkOn: localStorage.getItem('lanthink') !== '0',
   picks: {},                           // session key -> user's explicit model pick (survives reconnect/replay)
   efforts: {},                         // session key -> authoritative reasoning-effort pick (mirrors picks)
-  effUser: {},                         // session key -> level the USER chose (beats a stale session.info 'Auto')
+  effUser: {},                         // session key -> level the USER chose (beats a stale session.info)
   pickEffort: null,                    // pre-mint effort intent (mirrors pickModel)
-  localAuto: null,                     // /api/local-model → {available,model}; proxy resolves the local pick
+  localAuto: null,                     // /api/local-model → {served}; used only to spot a stale model id
 };
-// Private Local Inference runs the plain alias (control vector OFF) and, when the
-// engine serves it, a `:auto` sibling of the SAME weights with the control vector
-// applied automatically. 'Auto' is an effort-level choice in the selector; it maps
-// to that served id, everything else maps back to the plain alias.
+// Private Local Inference runs the plain alias `qwen3.8-27b-local`. No control-vector
+// `:auto` variant any more — it fought with every other engine loaded on :8180
+// (qwen4 / qwen4-unc), which serve no such id, so the pick fell back to the cloud.
+// A legacy ':auto' id is still FOLDED away for display, and any session pinned to an
+// id the running engine does not serve is rewritten on send.
 const LOCAL_PICK = 'qwen3.8-27b-local';
-const LOCAL_AUTO = 'qwen3.8-27b-local:auto';
-const isAutoVariant = (m) => /:auto$/i.test(String(m || ''));
+// ids the running :8180 engine serves, refreshed from /api/local-model. A session
+// pinned to any of them IS the local pick, whatever the engine's own name for it
+// (qwen4-35b…, qwen4exp, hy4-flash-exl3). Without this, any non-hy4 local engine
+// painted a "⚠ … → will switch" row and the send rewrite never fired.
+const LOCAL_ENGINE_IDS = new Set(['qwen3.8-27b-local', 'qwen3.8-27b']);
 const MODELS = {
   // local pick uses the ALIAS id: bare `qwen3.8-27b` is also a public OpenRouter
   // model id, so a dead :8180 silently reroutes the session to metered OpenRouter.
@@ -425,16 +429,16 @@ function matchModel(m) {
   if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
   if (m.includes('qwen4-max')) return 'qwen4-max';
   if (m.includes('v4.1-flash-1017')) return 'deepseek-v4.1-flash-1017';
+  if (LOCAL_ENGINE_IDS.has(m)) return 'qwen3.8-27b-local';
   if (/qwen3[.-]?8-27b|qwen4exp|hy4-flash-exl3/.test(m)) return 'qwen3.8-27b-local';
   return null;
 }
-// Two served ids are the same session target when they fold to one pick AND agree on
-// the control-vector variant (the engine may answer with its checkpoint id, e.g.
-// hy4-flash-exl3:auto, for a mutation sent as qwen3.8-27b-local:auto).
+// Two served ids are the same session target when they fold to one pick (the engine
+// may answer with its checkpoint id, e.g. hy4-flash-exl3, for the local weights).
 function sameServedModel(cur, want) {
   if (String(cur || '') === String(want || '')) return true;
   const cp = matchModel(cur), wp = matchModel(want);
-  return !!(cp && wp && cp === wp && isAutoVariant(cur) === isAutoVariant(want));
+  return !!(cp && wp && cp === wp);
 }
 // Single source of truth for the footer model tag: the picker's own option text.
 function modelLabel(pick) {
@@ -444,12 +448,12 @@ function modelLabel(pick) {
 // Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24).
 // Highest compatible = max for all four = the default. Levels not listed here 400 on that route.
 const EFFORTS = {
-  'qwen3.8-27b-local':        { levels: ['auto','none','minimal','high','max'],   def: 'max' },
+  'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
   'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
   'qwen4-max':                { levels: ['none','low','medium','high','max'],     def: 'max' },
   'deepseek-v4.1-flash-1017': { levels: ['none','low','medium','high','max'],     def: 'max' },
 };
-const EFFORT_LABELS = { auto:'Auto', none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
+const EFFORT_LABELS = { none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
 const effortCat = (m) => EFFORTS[m] || { levels:['none','low','medium','high','max'], def:'max' };
 const $ = (id) => document.getElementById(id);
 const stream = $('stream');
@@ -909,20 +913,6 @@ function applySessionInfo(info) {
     return;
   }
   S.active.model = m;
-  // The served ':auto' variant means control-vector auto — but never let a stale
-  // session.info undo a level the user just picked (intent beats a racing report).
-  if (isAutoVariant(m) && !S.effUser[S.active.key]) S.efforts[S.active.key] = 'auto';
-  /* Local pick → auto route whenever the engine serves it. The relay rewrites
-   * an explicit pick; this covers sessions that OPEN on the plain alias
-   * (fresh mint, resume, reconnect) so they don't stay on the stock path just
-   * because the user never touched the picker. Once per runtime sid; when the
-   * route is absent the proxy answers with the alias and nothing changes. */
-  if (pick === LOCAL_PICK && S.efforts[S.active.key] !== 'auto' && S.localAuto && S.localAuto.available
-      && String(m) !== String(S.localAuto.model || '')
-      && S.active._autolocal !== S.active.sid) {
-    S.active._autolocal = S.active.sid;
-    setModel('qwen3.8-27b-local').catch(() => {});
-  }
   setSelectModel(pick, m);
   { const ek = S.active.key, em = pick || m;
     if (S.efforts[ek]) { populateEffort(em, S.efforts[ek]); }
@@ -948,11 +938,7 @@ async function setModel(pick, opts) {
     // never a config write (config.set key=model is refused: use_session_mutation_model).
     const spec = String(MODELS[pick]).split(/\s+/);
     let wire = spec[0];
-    if (pick === LOCAL_PICK && (!opts || !opts.model) && key && S.efforts[key] === 'auto') {
-      // Only ride the control-vector variant when THIS engine actually serves one.
-      wire = (S.localAuto && S.localAuto.available) ? (S.localAuto.model || LOCAL_AUTO) : LOCAL_PICK;
-    }
-    if (opts && opts.model) wire = opts.model;      // explicit served id (control-vector variant)
+    if (opts && opts.model) wire = opts.model;      // explicit served id from the engine
     const payload = { model: wire };
     if (spec[1] === '--provider' && spec[2]) payload.provider = spec[2];
     const r = await mutateSession(key, 'model', payload);
@@ -983,22 +969,9 @@ function setEffort(level) {
   const cat = effortCat(model);
   if (!cat.levels.includes(level)) level = cat.def;
   if (key) S.efforts[key] = level; else S.pickEffort = level;
-  if (key) { if (level === 'auto') delete S.effUser[key]; else S.effUser[key] = level; }
+  if (key) S.effUser[key] = level;
   populateEffort(model, level);
   if (!key || !S.active?.sid) return;            // applied when the session mints
-  if (level === 'auto') {
-    // control-vector auto = the ':auto' served sibling of the same weights
-    if (!isAutoVariant(S.active.model)) {
-      mutateSession(key, 'model', { model: LOCAL_AUTO })
-        .then(() => { if (S.active?.key === key) S.active.model = LOCAL_AUTO; })
-        .catch((e) => { toast('Auto needs the control-vector engine — ' + (e && e.message || e)); });
-    }
-    return;                                      // no reasoning write: Auto is the vector axis
-  }
-  if (isAutoVariant(S.active.model)) {           // leaving Auto: back to the plain alias
-    mutateSession(key, 'model', { model: LOCAL_PICK })
-      .then(() => { if (S.active?.key === key) S.active.model = LOCAL_PICK; }).catch(() => {});
-  }
   mutateSession(key, 'reasoning', { effort: level }).catch(() => {});
 }
 // On a USER model switch the old level may be incompatible with the new route → reset to the
@@ -1573,18 +1546,17 @@ async function send() {
     const cat = effortCat(want);
     const eWant = (ek && S.efforts[ek]) || S.pickEffort || cat.def;
     const eff = cat.levels.includes(eWant) ? eWant : cat.def;
-    const autoWire = (S.localAuto && S.localAuto.available) ? (S.localAuto.model || LOCAL_AUTO) : LOCAL_PICK;
-    const wantModel = (want === LOCAL_PICK && eff === 'auto') ? autoWire : String(MODELS[want]).split(/\s+/)[0];
-    // An engine swap leaves sessions pinned to an id the new engine does not serve
-    // (hy4-flash-exl3:auto after qwen4 was loaded). sameServedModel folds both to
-    // the local family and would skip the mutate — then the gateway 404s the model
+    const wantModel = String(MODELS[want]).split(/\s+/)[0];
+    // An engine swap can leave a session pinned to an id the running engine does not
+    // serve (e.g. hy4-flash-exl3:auto after qwen4 was loaded). sameServedModel folds
+    // ids into one family and would skip the mutate — then the gateway 404s the model
     // and the global fallback quietly answers from the cloud. Force the rewrite.
     const curModel = String(S.active?.model || '');
     const servedIds = (S.localAuto && Array.isArray(S.localAuto.served)) ? S.localAuto.served : null;
     const staleId = !!(want === LOCAL_PICK && curModel && servedIds && servedIds.length && !servedIds.includes(curModel));
     if (staleId || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
     if (ek) S.efforts[ek] = eff;
-    if (eff !== 'auto' && ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
+    if (ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
     populateEffort(want, eff); }
   // queued attachments: ensure THIS sid's gateway queue holds them, then send
   let sendText = text;
@@ -1688,11 +1660,19 @@ async function loadModel() {
   try { const m = await api('/api/model'); const pick = matchModel(m.model);
     $('modelTag').textContent = (pick && modelLabel(pick)) || short(m.model); } catch {}
 }
-/* Local pick resolution ("Private Local Inference"): the proxy probes :8180 and
- * reports whether the CAST auto route is being served. Cached here for the
- * picker; refreshed on connect and every 5 minutes (engine swaps). */
+/* Served ids on the :8180 engine. Used to (a) fold any local engine id into the
+ * picker's "Private Local Inference" row and (b) rewrite a session pinned to an
+ * id the running engine does not serve. Refreshed on connect and every 5 minutes
+ * (engine swaps). */
 async function refreshLocalAuto() {
-  try { S.localAuto = await api('/api/local-model'); } catch { S.localAuto = null; }
+  try {
+    S.localAuto = await api('/api/local-model');
+    // Every id the :8180 engine serves is a local-pick target, whatever it is named.
+    // Cloud ids never appear here (glm/qwen4-max/deepseek are not on :8180), so the
+    // earlier checks in matchModel() keep their precedence.
+    LOCAL_ENGINE_IDS.clear();
+    for (const id of (S.localAuto && S.localAuto.served) || []) LOCAL_ENGINE_IDS.add(String(id).toLowerCase());
+  } catch { S.localAuto = null; }
 }
 setInterval(() => { if (S.wsReady) refreshLocalAuto(); }, 300000);
 

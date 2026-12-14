@@ -1214,3 +1214,34 @@ reasoning effort as before.
 - Picking a model in the dropdown re-baselines effort to Max (vector off).
 - If the engine has no control-vector config the mutate is refused; a toast names the
   failure and the rest of the app keeps working.
+
+## Control-vector `:auto` removed (2026-12-14, user order)
+
+"Remove all hy4 flash `:auto` control vector accommodation — it's causing issues when
+using other models locally." The hy4 cvec engine was replaced on the rig by
+`qwen4-35b-a3b-uncensored-iq4r-df2`, which serves no `:auto` id; sessions pinned to
+`hy4-flash-exl3:auto` then 404'd on every turn and the global fallback answered from
+Alibaba, so "Private Local Inference" leaked to the cloud.
+
+What is gone:
+
+- `LOCAL_AUTO`, the `Auto` effort level for the local model (levels are now
+  `none / minimal / high / max`, default `max`), and both mutation branches that
+  flipped a session between the plain alias and a `:auto` sibling.
+- The proxy's availability probe (`autoAvailable` / `probeModels`): `/api/local-model`
+  now returns `{pick, model, served}` — served ids only, no variant guessing.
+- `resolve-local-model.js` no longer resolves a variant; the local pick is always the
+  alias.
+
+What stayed, and why:
+
+- `LOCAL_ENGINE_IDS` — every id the running :8180 engine serves is folded into the
+  "Private Local Inference" row by `matchModel()`. This is the fix for *other* local
+  engines: a session on `qwen4-35b-a3b-uncensored-iq4r-df2` used to paint a
+  `⚠ … → will switch` row. Verified: `OTHER_ROW None`, tag `Private Local Inference`.
+- Stale-id rewrite in `send()`: if the session's model is not in the served list, the
+  UI mutates it to the pick before submitting, so no engine swap can quietly send the
+  turn to the cloud again. Verified on a session forced to `hy4-flash-exl3:auto`
+  (reply arrived, model rewritten, no fallback line).
+- The `:auto` strip inside `matchModel()` is display-only — it keeps legacy rows
+  (51 sessions rewritten on 2026-12-14) from painting a warning row.
