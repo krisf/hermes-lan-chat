@@ -1215,6 +1215,22 @@ reasoning effort as before.
 - If the engine has no control-vector config the mutate is refused; a toast names the
   failure and the rest of the app keeps working.
 
+## Gate 401 storms can self-ban the home WAN (2026-12-15)
+
+Symptom: `chat.krisforbes.ca` returned 403 for the user's whole home IP (desktop AND phone),
+while other sites worked. Origin Caddy access log showed every `/` and `/api/*` from that IP
+at 403; `cscli alerts inspect` showed alert 3225 `crowdsecurity/http-generic-bf`, six events in
+~10s — `/api/version`, `/api/sessions`, `/ws` ×2, all **401** from the Android PWA with a stale
+gate cookie (30-day `Max-Age`). The in-band Caddy bouncer 403'd every later request; the
+firewall ipsets were empty, so this was a LAPI decision check, not a DROP. Note the proxy's
+HTTP Basic auth alone does NOT renew the gate cookie — `/gate/login` form POST does.
+
+Fix: `cscli decisions delete --ip <IP>` restores access immediately (bouncer ticker 15s).
+Durable fix in `public/index.html`: any 401 from `/api/*` or `/api/version` sets `S.authHold`,
+shows a "Chat sign-in expired" banner whose button navigates to `/gate/login`, and stops the
+2.5s WS reconnect loop plus the 25s session poll until the user signs in again. Gate: forced
+401 → hold true, banner shown, **0** WS reconnects in 12s; normal close still reconnects (1).
+
 ## DeepSeek 4.1 Flash 1017 → 1214 in the web picker (2026-12-15, user order)
 
 The picker's Alibaba DeepSeek row is now `deepseek-v4.1-flash-1214` ("DeepSeek V4.1 Flash

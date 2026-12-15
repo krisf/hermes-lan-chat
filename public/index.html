@@ -374,7 +374,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 /* ============================ state ============================ */
 const APP_BUILD = (document.querySelector('meta[name="app-build"]') || {}).content || '';
 const S = {
-  ws: null, wsReady: false, reqId: 0, pending: new Map(),
+  ws: null, wsReady: false, authHold: false, reqId: 0, pending: new Map(),
   sessions: [], active: null,          // active = {sid(runtime), key(stored), title, pinned}
   lastSend: '',                        // text cleared from composer by the most recent send
   attachments: [],                     // queued images {name,b64,dataUrl,path?} mirroring the gateway queue on attachSid
@@ -543,8 +543,12 @@ function connectWS() {
     S.mySids.clear(); S.myKeys.clear(); S.subs.clear(); S.failedSubs = []; renderTray();
     for (const [, p] of S.pending) { clearTimeout(p.timer); p.reject(new Error('gateway socket closed')); }
     S.pending.clear();
-    setStatus('warn', 'reconnecting…');
-    setTimeout(() => { if (S.wsGen === gen && (S.ws?.readyState ?? 3) > 1) connectWS(); }, 2500);
+    setStatus('warn', S.authHold ? 'sign in required' : 'reconnecting…');
+    // A stale GATE cookie (phone PWA restored from cache after ~30d) makes every
+    // /api/* and /ws call 401. Retrying every 2.5s produced six 401s in ten
+    // seconds — enough for CrowdSec http-generic-bf to ban the whole home WAN IP
+    // for 4h (2026-12-15). Hold until the user signs in again.
+    if (!S.authHold) setTimeout(() => { if (S.wsGen === gen && (S.ws?.readyState ?? 3) > 1) connectWS(); }, 2500);
   };
 }
 /* Half-open socket recovery (11-25): readyState can stay 1 while sends vanish
@@ -1006,7 +1010,20 @@ async function applyThinking(sid) {
 }
 
 /* ============================ sessions ============================ */
-async function api(path) { const r = await fetch(path); if (!r.ok) throw new Error((await r.text()).slice(0,140)); return r.json(); }
+async function markAuthHold(what) {
+  if (S.authHold) return;
+  S.authHold = true;
+  $('banner').classList.add('show');
+  $('bannerTxt').textContent = 'Chat sign-in expired — tap Sign in to continue';
+  setStatus('warn', 'sign in required');
+  console.warn('[auth] gate 401 on ' + what + ' — holding retries to avoid a WAF ban');
+}
+async function api(path) {
+  const r = await fetch(path);
+  if (r.status === 401) { markAuthHold(path); throw new Error('Unauthorized'); }
+  if (!r.ok) throw new Error((await r.text()).slice(0,140));
+  return r.json();
+}
 function timeAgo(ts) {
   const s = Date.now()/1000 - ts;
   if (s < 90) return 'just now';
@@ -1968,7 +1985,12 @@ $('btnThink').onclick = async () => {
   if (S.active?.sid) await applyThinking(S.active.sid);
 };
 $('modelSel').onchange = async () => { const v = $('modelSel').value; applyEffortDefault(v); await setModel(v); };
-$('bannerAct').onclick = () => $('loginBox').showModal();
+$('bannerAct').onclick = () => {
+  // Gate cookie expired (30d) → the server-rendered /gate/login form is the
+  // only thing that can mint a new one; the modal below is for backend creds.
+  if (S.authHold) { location.href = '/gate/login'; return; }
+  $('loginBox').showModal();
+};
 $('loginCancel').onclick = () => $('loginBox').close();
 $('loginGo').onclick = async () => {
   const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1989,7 +2011,7 @@ refreshSend();
   connectWS();
   loadSessions();
 })();
-setInterval(() => { if (S.wsReady) loadSessions(); }, 25000); // backstop refresh
+setInterval(() => { if (S.wsReady && !S.authHold) loadSessions(); }, 25000); // backstop refresh
 // round 8b: TRUE working signal. REST is_active is a 300s recency window (stays true up
 // to 5 min after a turn ends); session.active_list returns the gateway's LIVE per-session
 // status. Poll over the existing WS pipe; rebuild the map wholesale so reaped sessions
@@ -2021,7 +2043,9 @@ async function checkBuild(manual) {
   if (!manual && now - _verCheckAt < 60000) return;   // min 60s between polls
   _verCheckAt = now;
   try {
-    const r = await (await fetch('/api/version', { cache: 'no-store' })).json();
+    const vr = await fetch('/api/version', { cache: 'no-store' });
+    if (vr.status === 401) { markAuthHold('/api/version'); return; }
+    const r = await vr.json();
     if (r.build && APP_BUILD && r.build !== APP_BUILD) location.reload();  // new deploy landed — resurrect
   } catch { /* offline/gate — ignore */ }
 }
