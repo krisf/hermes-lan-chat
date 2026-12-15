@@ -310,7 +310,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
       <option value="qwen3.8-27b-local">Private Local Inference</option>
       <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash · nano-gpt</option>
       <option value="qwen4-max">Qwen4 Max · Alibaba</option>
-      <option value="deepseek-v4.1-flash-1017">DeepSeek V4.1 Flash 1017 · Alibaba</option>
+      <option value="deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214 · Alibaba</option>
     </select></div>
     <div class="effortpick" title="Reasoning effort — highest compatible is the default"><select id="effortSel"></select></div>
     <button class="iconbtn" id="btnThink" title="Stream the model's thinking">💭</button>
@@ -418,7 +418,7 @@ const MODELS = {
   'z-ai/glm-5.3-flash': 'z-ai/glm-5.3-flash --provider nano-gpt',
   // Alibaba Token Plan lane (local bridge :8757, night-rate gate handled bridge-side)
   'qwen4-max':                   'qwen4-max --provider alibaba-token-plan',
-  'deepseek-v4.1-flash-1017':    'deepseek-v4.1-flash-1017 --provider alibaba-token-plan',
+  'deepseek-v4.1-flash-1214':   'deepseek-v4.1-flash-1214 --provider alibaba-token-plan',
 };
 function matchModel(m) {
   // A ':auto' suffix is the control-vector sibling of the SAME pick — fold it away
@@ -428,7 +428,9 @@ function matchModel(m) {
   m = String(m || '').toLowerCase().replace(/:auto$/, '');
   if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
   if (m.includes('qwen4-max')) return 'qwen4-max';
-  if (m.includes('v4.1-flash-1017')) return 'deepseek-v4.1-flash-1017';
+  // 1017 is the superseded build (12-15 user order): old sessions still pinned to it
+  // display the 1214 row and migrate on their next send (see legacyDeepSeek in send()).
+  if (/v4\.1-flash-(1017|1214)/.test(m)) return 'deepseek-v4.1-flash-1214';
   if (LOCAL_ENGINE_IDS.has(m)) return 'qwen3.8-27b-local';
   if (/qwen3[.-]?8-27b|qwen4exp|hy4-flash-exl3/.test(m)) return 'qwen3.8-27b-local';
   return null;
@@ -451,7 +453,7 @@ const EFFORTS = {
   'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
   'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
   'qwen4-max':                { levels: ['none','low','medium','high','max'],     def: 'max' },
-  'deepseek-v4.1-flash-1017': { levels: ['none','low','medium','high','max'],     def: 'max' },
+  'deepseek-v4.1-flash-1214': { levels: ['none','low','medium','high','max'],     def: 'max' },
 };
 const EFFORT_LABELS = { none:'Off', minimal:'Minimal', low:'Low', medium:'Medium', high:'High', max:'Max' };
 const effortCat = (m) => EFFORTS[m] || { levels:['none','low','medium','high','max'], def:'max' };
@@ -1554,7 +1556,11 @@ async function send() {
     const curModel = String(S.active?.model || '');
     const servedIds = (S.localAuto && Array.isArray(S.localAuto.served)) ? S.localAuto.served : null;
     const staleId = !!(want === LOCAL_PICK && curModel && servedIds && servedIds.length && !servedIds.includes(curModel));
-    if (staleId || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
+    // Superseded DeepSeek build: sameServedModel() folds 1017 → 1214, so without an
+    // explicit check an old session would keep running 1017 forever behind the
+    // 1214 label. Re-point it once on the next send (12-15 user order).
+    const legacyDeepSeek = want === 'deepseek-v4.1-flash-1214' && /v4\.1-flash-1017/.test(curModel);
+    if (staleId || legacyDeepSeek || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
     if (ek) S.efforts[ek] = eff;
     if (ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
     populateEffort(want, eff); }

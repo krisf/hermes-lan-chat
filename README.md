@@ -1215,6 +1215,25 @@ reasoning effort as before.
 - If the engine has no control-vector config the mutate is refused; a toast names the
   failure and the rest of the app keeps working.
 
+## DeepSeek 4.1 Flash 1017 → 1214 in the web picker (2026-12-15, user order)
+
+The picker's Alibaba DeepSeek row is now `deepseek-v4.1-flash-1214` ("DeepSeek V4.1 Flash
+1214 · Alibaba"); the wire pick adds `--provider alibaba-token-plan`. 1017 is the superseded
+build — the token-plan catalog still carries it for rollback, and the QWEN DSH pointer moved
+to 1214 the same day (verified by live HTTP 200 + reasoning_content at `medium`).
+
+`matchModel()` folds **both** `v4.1-flash-1017` and `v4.1-flash-1214` into the 1214 pick, so
+old sessions show no ⚠ row. Because that fold would otherwise let them keep running 1017
+forever behind the new label, `send()` checks `legacyDeepSeek` explicitly and re-points the
+session with `session.mutate operation=model` on its next send. 87 sessions were pinned to
+some 1017 variant at switch time; they migrate lazily, one send each, no bulk DB rewrite.
+
+Effort set unchanged (`none, low, medium, high, max`, default `max`). Gates: fresh session
+on 1214 answered locally in the browser with `model=deepseek-v4.1-flash-1214
+provider=custom` in `agent.log`; a probe pinned back to 1017 displayed the 1214 label and
+flipped to `deepseek-v4.1-flash-1214` in `sessions.model` on its next send. No page errors;
+probes deleted.
+
 ## Confirm-gated model picks (`confirmation_required`) — 2026-12-14
 
 The gateway's **selection guards** (cost, data-policy, and the large-context warning) answer
