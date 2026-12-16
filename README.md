@@ -1355,3 +1355,37 @@ os-pkgs **16 HIGH → 0**, lang-pkgs 36 → 35 (the 35 left are npm's OWN bundle
 verified absent from `/app/node_modules`, i.e. build-time only, not reachable).
 Container deps confirmed in-image: `ws 8.23.2`, `dompurify 3.5.1`, `marked 15.0.12`,
 `web-push 4.0.0`; `index.html` + `server.js` md5 match host and container.
+
+## Gate 401 storm #2 — cookie expiry (2026-12-16, alert 3265)
+
+Same WAF symptom, different trigger: the `hc_gate` cookie (30-day Max-Age, set ~11-16)
+**expired**, and the gate used 401 for its own sign-in page. Sequence in the access log
+(`174.138.206.196`, Firefox on Windows, 13:03:07–13:03:14Z): one `/api/sessions` 401 (cookie
+absent — the client authHold did its job, exactly one), 5× `GET /gate/login` 401 as the
+sign-in page reloaded, one `/sw.js` 401 → **7 auth_fail events in 7 s** → CrowdSec
+`crowdsecurity/http-generic-bf` (capacity 5, leakspeed 10s, groupby source_ip) → 4h ban of
+the home WAN (decision 5460434). The user's POST /gate/login (13:03:17) landed a 302 + a
+fresh cookie, but every later request was 403 — the ban, not the cookie, was the wall.
+
+Fix — three changes in `server.js`:
+
+1. **The HTML sign-in page returns 200, not 401.** A sign-in page is not an
+   authentication *failure*; the 401 body was parsed as `auth_fail` and counted.
+   Non-HTML (API) responses still 401 — the client's `markAuthHold()` keeps those to one.
+2. **PWA shell assets are served pre-gate** — `/sw.js`, `/manifest.webmanifest`,
+   `/apple-touch-icon.png`, `/icon-*.png`. The browser fetches the SW + manifest on every
+   page load and the old gate 401'd them; Caddy already carves the same paths out of the
+   geo fence for PWA install. (`/sw.js` was the 7th event that crossed capacity.)
+3. **Sliding gate cookie** — every cookie-authenticated request re-issues `hc_gate` with
+   `Max-Age=2592000`, so an actively used browser never lands on the expiry path.
+
+Gate `gate_waf401.py` (scratch): unauth `/` → 200 login form, unauth `/gate/login` GET →
+200, unauth `/sw.js` + manifest → 200, unauth `/api/version` → 401, form login → 302 +
+`hc_gate`, then cookie-auth requests re-issue `Set-Cookie` (incl. `/api/version` and `/`),
+unauth WS upgrade still 401, and the unauthenticated page-load sequence yields **0** 401s.
+`gate_sec.py`, `gate_authhold.py`, `gate_ds1214.py` re-run green after redeploy.
+
+Unban procedure (Unraid): `docker exec crowdsec cscli decisions delete --ip 174.138.206.196`
+(15s bouncer tick) — diagnose first with `cscli alerts inspect <id> -d -o json` (events
+carry the exact 401 paths + UA). The IP rotates, so never whitelist it.
+

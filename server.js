@@ -1117,7 +1117,12 @@ async function appHandler(req, res) {
   secHeaders(res);
   const u = new URL(req.url, 'http://x');
   if (!geoAllow(geoIp(req))) return geoDeny(req, res);
-  if (!gateCookieOk(req)) {
+  // PWA shell assets are public — Caddy already carves them out of the geo
+  // fence for install, and the browser fetches /sw.js + the manifest on every
+  // page load. Serving them pre-gate removes another 401 auth_fail burst.
+  const pwaAsset = u.pathname === '/sw.js' || u.pathname === '/manifest.webmanifest'
+    || u.pathname === '/apple-touch-icon.png' || /^\/icon-[A-Za-z0-9_-]+\.png$/.test(u.pathname);
+  if (!pwaAsset && !gateCookieOk(req)) {
     const rl = lockFor(req);
     if (rl && u.pathname === '/gate/login' && req.method === 'POST') { /* handled inside */ }
     if (rl && !(u.pathname === '/gate/login' && req.method === 'POST')) {
@@ -1125,12 +1130,19 @@ async function appHandler(req, res) {
       return res.end(`too many failed sign-ins; retry after ${rl}s`);
     }
   }
-  if (!gateOk(req)) {
+  if (!pwaAsset && !gateOk(req)) {
     if (u.pathname === '/gate/login' && req.method === 'POST') return handleGateLogin(req, res);
     const wantsHtml = !u.pathname.startsWith('/api/') && (req.headers.accept || '').includes('text/html');
-    if (wantsHtml) { res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(GATE_HTML(false)); }
+    // 200, not 401: a sign-in page is not an authentication FAILURE. Every 401
+    // here is parsed as auth_fail and counted by CrowdSec http-generic-bf
+    // (capacity 5 / 10s) — a cookie expiry plus the sign-in page's own loads
+    // was enough to ban the user's whole WAN for 4h (2026-12-16, alert 3265).
+    if (wantsHtml) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(GATE_HTML(false)); }
     res.writeHead(401, GATE_401); return res.end('authentication required');
   }
+  // Sliding gate session: every cookie-authenticated request renews the 30-day
+  // window, so an actively used browser never lands on the expiry -> 401 path.
+  if (gateCookieOk(req)) res.setHeader('Set-Cookie', `${GATE_COOKIE}=${gateToken()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax`);
   if (u.pathname === '/api/version') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ build: BUILD, ok: true }));
