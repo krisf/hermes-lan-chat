@@ -36,7 +36,7 @@ and it holds the backend session so the browser never sees gateway credentials.
 3. **CrowdSec + AppSec inline**, bouncer heartbeat fresh (`caddy-waf ✔ 2026-12-15T23:00:22Z`,
    `caddy-waf@172.22.0.4 ✔`). Today's self-ban (home WAN `174.138.206.196`, alert 3225,
    `crowdsecurity/http-generic-bf`) was diagnosed, cleared, and the client-side cause fixed
-   (commit `a831f64` — 401 retry storm no longer re-bans the WAN IP).
+   (commit `9cc4b95` — 401 retry storm no longer re-bans the WAN IP).
 4. **Brute-force defence is layered, not single-shot.**
    - Per-IP budget: 5 failures / 15 min, then a lockout that **doubles to 6 h** on repeat offenders.
    - Global breaker: 40 failures / 5 min across all IPs → every new arrival waits the full window.
