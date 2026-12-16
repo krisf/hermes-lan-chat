@@ -746,8 +746,10 @@ components that landed after boot; TTS leg itself is green).
 Tests self-clean: chrome-brain-e2e E8 + chrome-call-smoke teardown call sessionFetch(key,
 'DELETE'); call-loop.js deleteSession() fences+deletes via proxy /api/session. If a run dies
 mid-way, purge litter:
-1. login: POST serve-ts :9119 /auth/password-login {"provider":"basic","username":LAN_USER,
-   "password":LAN_PASS} (values from ~/.hermes/secrets/hermes-lan-chat.env; keep out of logs).
+1. login: POST serve-ts :9119 /auth/password-login with the basic credentials —
+   `{"provider":"basic","username":<LAN_USER>,"password":<LAN_PASS>}`. Both angle-bracket
+   names are KEYS in ~/.hermes/secrets/hermes-lan-chat.env; no literal credential value
+   lives anywhere in this repo. Keep the resolved values out of logs.
 2. list: GET /api/sessions?limit=100&offset=N (limit MUST be <=100); candidates = source=='web',
    not pinned, preview/title matches the test phrases (deck party / PING / PONG / pineapple...).
 3. delete (mutation fence is backend-enforced): GET /api/sessions/{id} for runtime_revision +
