@@ -1,4 +1,11 @@
 FROM node:22-bookworm-slim
+# Base-image security refresh. The node:22-bookworm-slim TAG is current, but its
+# baked Debian packages lag the security repo (16 HIGH os-pkgs at the 2026-12-15
+# assessment: libc6/libpam/util-linux/libzstd family). Upgrade in-image so every
+# rebuild starts from a patched base instead of inheriting the tag's snapshot.
+RUN apt-get update \
+ && apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

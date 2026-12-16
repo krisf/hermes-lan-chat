@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.11.1",
+    "dompurify": "^3.5.1",
     "marked": "^15.0.12",
     "web-push": "^4.0.0",
     "ws": "^8.18.0"

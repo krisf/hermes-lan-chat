@@ -1296,3 +1296,60 @@ What stayed, and why:
   (reply arrived, model rewritten, no fallback line).
 - The `:auto` strip inside `matchModel()` is display-only — it keeps legacy rows
   (51 sessions rewritten on 2026-12-14) from painting a warning row.
+
+## Security hardening round 1-4 (2026-12-15, user order "do 1-4 now and push it")
+
+Follows `SECURITY-ASSESSMENT-20261215.md`. Findings 1-4 shipped; 5 (cookie `Secure`)
+and 6 (WS `Origin` allow-list) stay open pending the LAN-HTTP decision.
+
+1. **`ws` 8.22.0 → 8.23.2** (`npm audit fix`, lockfile only — `package.json` keeps
+   `^8.18.0`). Clears GHSA-37g9-w4hg-h9qr / CVE-2026-140009 (memory-exhaustion DoS via
+   unbounded automatic pong responses), the one advisory reachable at runtime through the
+   browser WS pipe. `npm audit` now reports **0 vulnerabilities**.
+2. **Security headers on every response** — `SEC_HEADERS` + `secHeaders(res)` in
+   `server.js`, called as the first statement of `appHandler`, and `RAW_SEC` spliced into
+   the three raw WS-upgrade error writes (403/429/401). Node merges `setHeader()` values
+   with a later `writeHead()`, so one call site covers documents, `/vendor/*`, `/api`, the
+   gate page and every error path:
+   - CSP `default-src 'self'` + `script-src/style-src 'self' 'unsafe-inline'` +
+     `img-src 'self' data:` + `connect-src 'self'` + `manifest-src/worker-src 'self'` +
+     `frame-ancestors 'none'` + `base-uri 'self'` + `form-action 'self'` + `object-src 'none'`.
+     `'unsafe-inline'` is unavoidable without a nonce refactor of the single-file UI (one
+     inline `<script>` holding the whole app, 28 inline `style=` attrs, one `<style>`
+     block); what actually contains untrusted markup is DOMPurify (item 3), not the CSP.
+   - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+     `Referrer-Policy: strict-origin-when-cross-origin`.
+   - `Permissions-Policy: geolocation=(), microphone=(), camera=(self), payment=(), usb=()`
+     — voice is gone from this app; `camera=(self)` stays for the attachment capture input.
+   - `Strict-Transport-Security: max-age=31536000; includeSubDomains`. Browsers ignore STS
+     over plain HTTP, so LAN `http://192.168.0.8:8898` is unaffected; the CF zone toggle
+     stays unset because the `cfut_` token in Caddy's autosave is DNS-edit scoped.
+3. **DOMPurify 3.5.1 on the markdown path** — `mdToHtml()` sanitises the `marked.parse()`
+   output *before* the string-level highlight/copy-button chrome is injected, so the
+   sanitiser only ever sees untrusted markup and never re-parses what we generated.
+   Vendor-served at `/vendor/purify.min.js` like the other bundles (`require.resolve`
+   through the package exports map); falls through unsanitised if that 404s, matching the
+   existing `marked`/`hljs` guard shape. Model + tool output is semi-trusted HTML on an
+   internet-exposed page — this was the assessment's medium finding.
+4. **Base-image package refresh** — `node:22-bookworm-slim` was already the current TAG
+   (digest `bb1bfa8eeb0e`, `docker pull` = up to date), so the 16 HIGH os-pkgs were the
+   tag's baked packages lagging the security repo, not a stale tag. Fix = an in-image
+   `apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*` layer placed
+   right after `FROM`, so every rebuild starts patched. Verified in-image:
+   libc6 `deb12u14→u15`, libpam `deb12u2→u3`, util-linux `deb12u3→u4`,
+   libzstd1 `→deb12u1`.
+
+Verification (`gate_sec.py`, all PASS): headers present with **zero** missing on `/`,
+`/vendor/purify.min.js`, `/vendor/marked.min.js`, `/api/version`, `/sw.js`,
+`/manifest.webmanifest`, the unauthenticated gate 401, and the raw WS-upgrade 401
+(3/3 security headers on the socket write). DOMPurify probe: `<img onerror>`, `<script>`
+and `<iframe>` all stripped (`pwned null`), while the table, the link, the `hljs` spans
+and the copy button survive. Per-delta sanitise cost measured at **8.05 ms on a 38.9 KB
+rendered message** — acceptable, but it runs on every stream delta, so it is the first
+thing to cap if long answers ever lag. Zero page errors, zero CSP console violations.
+Regressions `gate_ds1214.py` + `gate_authhold.py` re-run green. Trivy re-scan:
+os-pkgs **16 HIGH → 0**, lang-pkgs 36 → 35 (the 35 left are npm's OWN bundled tree —
+`tar`, `pacote`, `sigstore`, `cross-spawn`, `brace-expansion`, `picomatch`, `ip-address` —
+verified absent from `/app/node_modules`, i.e. build-time only, not reachable).
+Container deps confirmed in-image: `ws 8.23.2`, `dompurify 3.5.1`, `marked 15.0.12`,
+`web-push 4.0.0`; `index.html` + `server.js` md5 match host and container.

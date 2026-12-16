@@ -1073,7 +1073,48 @@ setInterval(() => {
 // deploy is otherwise invisible until the user force-quits the browser.
 const BUILD = (() => { try { return crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, 'index.html'))).digest('hex').slice(0, 12); } catch { return 'dev'; } })();
 
+/* ---------------- security headers ----------------
+ * Applied to EVERY HTTP response that goes through appHandler — documents,
+ * vendor bundles, /api, the gate page, and the 401/403/429 paths — because
+ * Node merges res.setHeader() values with whatever a later writeHead() passes.
+ * The WS upgrade writes raw socket responses, so those carry the same block
+ * via RAW_SEC.
+ *
+ * CSP is sized for this app's actual shape: ONE inline <script> (the whole UI),
+ * inline style attributes + a single <style> block, same-origin /vendor bundles,
+ * same-origin /api and /ws, a data:-URI favicon, data:-URL attachment thumbnails
+ * and a same-origin service worker. 'unsafe-inline' is unavoidable without a
+ * nonce refactor of the single-file UI; what actually contains untrusted markup
+ * is DOMPurify on the markdown path (public/index.html mdToHtml).
+ */
+const SEC_HEADERS = {
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; '),
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  // voice is gone from this app; camera stays for the attachment capture input
+  'Permissions-Policy': 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()',
+  // browsers ignore STS over plain HTTP, so LAN http://192.168.0.8:8898 is unaffected
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+};
+const RAW_SEC = Object.entries(SEC_HEADERS).map(([k, v]) => `${k}: ${v}`).join('\r\n') + '\r\n';
+function secHeaders(res) { for (const [k, v] of Object.entries(SEC_HEADERS)) res.setHeader(k, v); }
+
 async function appHandler(req, res) {
+  secHeaders(res);
   const u = new URL(req.url, 'http://x');
   if (!geoAllow(geoIp(req))) return geoDeny(req, res);
   if (!gateCookieOk(req)) {
@@ -1099,6 +1140,7 @@ async function appHandler(req, res) {
     '/vendor/marked.min.js':   ['marked/marked.min.js', 'application/javascript'],
     '/vendor/highlight.min.js': ['@highlightjs/cdn-assets/highlight.min.js', 'application/javascript'],
     '/vendor/hljs.css':        ['@highlightjs/cdn-assets/styles/github-dark.min.css', 'text/css'],
+    '/vendor/purify.min.js':   ['dompurify/dist/purify.min.js', 'application/javascript'],
   };
   if (VENDOR[u.pathname]) {
     try {
@@ -1128,16 +1170,16 @@ function attachUpgrade(srv) {
   srv.on('upgrade', (req, socket, head) => {
     const u = new URL(req.url, 'http://x');
     if (!geoAllow(geoIp(req))) {
-      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.write('HTTP/1.1 403 Forbidden\r\n' + RAW_SEC + 'Connection: close\r\n\r\n');
       socket.destroy(); return;
     }
     if (u.pathname !== '/ws') { socket.destroy(); return; }
     if (!gateCookieOk(req) && lockFor(req)) {
-      socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: ' + lockFor(req) + '\r\nConnection: close\r\n\r\n');
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: ' + lockFor(req) + '\r\n' + RAW_SEC + 'Connection: close\r\n\r\n');
       socket.destroy(); return;
     }
     if (!gateOk(req)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Hermes Chat"\r\nConnection: close\r\n\r\n');
+      socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="Hermes Chat"\r\n' + RAW_SEC + 'Connection: close\r\n\r\n');
       socket.destroy(); return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
