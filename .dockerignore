@@ -1,0 +1,10 @@
+# Build context hygiene — Dockerfile only COPYs package*.json, server.js,
+# resolve-local-model.js and public/. Everything else is docs/dev junk and the
+# 993 MB node_modules tree (npm ci builds its own inside the image).
+node_modules
+.git
+__pycache__
+*.md
+certs
+metrics
+models
