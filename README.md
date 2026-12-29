@@ -658,12 +658,13 @@ The inner `/api/login` (proxy→backend session) is separate and does take JSON
   Host header — covers the session list and search (search matches only actual
   comfy sessions, not unrelated sessions whose tool output happens to mention
   the words), and can't be bypassed client-side.
-- **Model picker** is a hard allow-list of four (11-14): `Maple (local)`
+- **Model picker** is a hard allow-list of four (current 12-29): `Private Local Inference`
   (**`qwen3.8-27b-local`**, default — display name only, alias unchanged),
-  `GLM 5.3 Flash · nano-gpt` (z-ai/glm-5.3-flash),
-  `Qwen4 Max Preview · Alibaba` (`qwen4-max-preview --provider alibaba-token-plan`)
-  and `DeepSeek V4.1 Flash 1017 · Alibaba`
-  (`deepseek-v4.1-flash-1017 --provider alibaba-token-plan`).
+  `Tencent Hy4.1 Flash · OpenRouter` (`tencent/hy4.1-flash --provider openrouter` —
+  replaced the nano-gpt GLM row 12-29, see that section),
+  `Qwen4 Max · Alibaba` (`qwen4-max --provider alibaba-token-plan`)
+  and `DeepSeek V4.1 Flash 1214 · Alibaba`
+  (`deepseek-v4.1-flash-1214 --provider alibaba-token-plan`).
   The Alibaba lane rides the local Token Plan bridge (:8757; its night-rate
   discount gate answers with a clear `night_gate_closed` error outside the
   09:00–19:00 EST window — that is the bridge, not the app). Switch =
@@ -1389,3 +1390,38 @@ Unban procedure (Unraid): `docker exec crowdsec cscli decisions delete --ip 174.
 (15s bouncer tick) — diagnose first with `cscli alerts inspect <id> -d -o json` (events
 carry the exact 401 paths + UA). The IP rotates, so never whitelist it.
 
+
+## Tencent Hy4.1 Flash replaces GLM 5.3 Flash in the web picker (2026-12-29, user order)
+
+The picker's `GLM 5.3 Flash · nano-gpt` row is now `Tencent Hy4.1 Flash · OpenRouter`
+(`tencent/hy4.1-flash --provider openrouter`).
+
+**Why not nano-gpt:** the nano-gpt key (`HERMES_CUSTOM_NANO_GPT_API_KEY`) is set to
+**ZDR-only** (`zdr_policy_source: api_key`) and `tencent/hy4.1-flash` has no ZDR route
+there. Live probe 12-29 (both `Authorization: Bearer` and `x-api-key`): HTTP 403
+`{"code":"zdr_provider_required","param":"provider.only", ...}`; its
+`/api/models/tencent%2Fhy4.1-flash/providers` returns `providerDetails: []` ("This model
+does not support provider selection"); every hy4.1-flash variant on nano-gpt
+(`TEE/hy4.1-flash`, …) answers the same. GLM 5.3 Flash still works there because it HAS
+ZDR routes. The model itself is sub-included on nano-gpt (1× input) — only the key's
+Data-retention routing blocks it (nano-gpt.com/api/keys → Data retention routing →
+Anonymized would enable the nano-gpt route; then swap the provider string back and
+drop the `--provider openrouter`). OpenRouter serves the same id at the same list price
+($0.035/$0.1405 per M, 1M ctx, vision+reasoning+tools) — the route the DSH HY4 profile has
+used since 12-27 — and its model metadata declares `reasoning.supported_efforts:
+['high','none']`, default `high`.
+
+- `EFFORTS['tencent/hy4.1-flash'] = { levels: ['none','high'], def: 'high' }` — highest
+  compatible level is the default; `none` = thinking off.
+- `matchModel()` folds both `hy4.1-flash` and the legacy `glm-5.3-flash` id into the new
+  pick; `send()` carries `legacyGlm` so a session still pinned to `z-ai/glm-5.3-flash`
+  re-points through `session.mutate` on its next send instead of running GLM behind the
+  Hy4.1 label (same shape as `legacyDeepSeek`). 134 sessions were pinned to plain
+  `z-ai/glm-5.3-flash` (+6 uncensored) at switch time; the newest web-facing pin is
+  11-16, so migration is lazy, one send each.
+- Gate `gate_hy41.py` (scratch): served page carries the new option and no glm option;
+  MODELS / EFFORTS / matchModel strings present; WS e2e `session.create` →
+  `session.mutate model` → `reasoning high` → `prompt.submit` → `message.complete`
+  text `HY41-OK`, zero error events; DB row `model=tencent/hy4.1-flash`,
+  `billing_provider=custom`, `billing_base_url=https://openrouter.ai/api/v1`;
+  probe session deleted.

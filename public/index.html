@@ -309,7 +309,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div class="meta" id="topMeta"></div>
     <div class="modelpick" title="Session model"><select id="modelSel">
       <option value="qwen3.8-27b-local">Private Local Inference</option>
-      <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash · nano-gpt</option>
+      <option value="tencent/hy4.1-flash">Tencent Hy4.1 Flash · OpenRouter</option>
       <option value="qwen4-max">Qwen4 Max · Alibaba</option>
       <option value="deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214 · Alibaba</option>
     </select></div>
@@ -416,7 +416,12 @@ const MODELS = {
   // Display name for the local entry is "Private Local Inference" (11-26 user rename); the
   // underlying alias qwen3.8-27b-local is unchanged.
   'qwen3.8-27b-local':  'qwen3.8-27b-local',
-  'z-ai/glm-5.3-flash': 'z-ai/glm-5.3-flash --provider nano-gpt',
+  // 12-29 user order: the nano-gpt GLM 5.3 Flash row is replaced by Tencent Hy4.1
+  // Flash. nano-gpt cannot serve it on this key: the key is ZDR-only (zdr_policy
+  // api_key) and hy4.1-flash has NO ZDR route (403 zdr_provider_required, live
+  // 12-29) → the same model id runs on OpenRouter (same price, the DSH HY4
+  // profile's route since 12-27).
+  'tencent/hy4.1-flash': 'tencent/hy4.1-flash --provider openrouter',
   // Alibaba Token Plan lane (local bridge :8757, night-rate gate handled bridge-side)
   'qwen4-max':                   'qwen4-max --provider alibaba-token-plan',
   'deepseek-v4.1-flash-1214':   'deepseek-v4.1-flash-1214 --provider alibaba-token-plan',
@@ -427,7 +432,11 @@ function matchModel(m) {
   // the local weights. Otherwise the picker cannot place the served id and paints a
   // spurious '⚠ … → will switch' row.
   m = String(m || '').toLowerCase().replace(/:auto$/, '');
-  if (m.includes('glm-5.3-flash')) return 'z-ai/glm-5.3-flash';
+  // 12-29: the nano-gpt GLM row became Tencent Hy4.1 Flash (OpenRouter route).
+  // Old glm-5.3-flash sessions fold into the new pick and are re-pointed on
+  // their next send (see legacyGlm in send()) so they cannot keep running GLM
+  // behind the new label.
+  if (m.includes('hy4.1-flash') || m.includes('glm-5.3-flash')) return 'tencent/hy4.1-flash';
   if (m.includes('qwen4-max')) return 'qwen4-max';
   // 1017 is the superseded build (12-15 user order): old sessions still pinned to it
   // display the 1214 row and migrate on their next send (see legacyDeepSeek in send()).
@@ -448,11 +457,12 @@ function modelLabel(pick) {
   const o = $('modelSel')?.querySelector(`option[value="${pick}"]`);
   return o ? o.textContent : '';
 }
-// Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24).
-// Highest compatible = max for all four = the default. Levels not listed here 400 on that route.
+// Wire-compatible reasoning-effort levels per model (operator curl-probed 2026-11-24;
+// hy4.1-flash from the OpenRouter model metadata 12-29: supported_efforts ['high','none']).
+// Highest compatible level = the default. Levels not listed here 400 on that route.
 const EFFORTS = {
   'qwen3.8-27b-local':        { levels: ['none','minimal','high','max'],          def: 'max' },
-  'z-ai/glm-5.3-flash':       { levels: ['low','medium','high','max'],            def: 'max' },
+  'tencent/hy4.1-flash':      { levels: ['none','high'],                         def: 'high' },
   'qwen4-max':                { levels: ['none','low','medium','high','max'],     def: 'max' },
   'deepseek-v4.1-flash-1214': { levels: ['none','low','medium','high','max'],     def: 'max' },
 };
@@ -882,7 +892,7 @@ async function loadSubagents() {
   } catch { /* older gateway without subagent.list */ }
 }
 
-/* ============================ model picker (allow-list: qwen local | glm flash) ============================ */
+/* ============================ model picker (allow-list: qwen local | hy4.1 flash) ============================ */
 function setSelectModel(pick, actual) {
   const sel = $('modelSel');
   let opt = sel.querySelector('option[data-actual]');
@@ -1584,7 +1594,11 @@ async function send() {
     // explicit check an old session would keep running 1017 forever behind the
     // 1214 label. Re-point it once on the next send (12-15 user order).
     const legacyDeepSeek = want === 'deepseek-v4.1-flash-1214' && /v4\.1-flash-1017/.test(curModel);
-    if (staleId || legacyDeepSeek || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
+    // 12-29: the picker's GLM row became Tencent Hy4.1 Flash; matchModel() folds a
+    // glm-pinned session into the new pick, so re-point it once here or it would
+    // keep running GLM behind the Hy4.1 label.
+    const legacyGlm = want === 'tencent/hy4.1-flash' && /glm-5\.3-flash/.test(curModel);
+    if (staleId || legacyDeepSeek || legacyGlm || !sameServedModel(S.active?.model, wantModel)) { try { await setModel(want, { model: wantModel }); } catch {} }
     if (ek) S.efforts[ek] = eff;
     if (ek) mutateSession(ek, 'reasoning', { effort: eff }).catch(() => {});
     populateEffort(want, eff); }
