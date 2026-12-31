@@ -154,6 +154,30 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
 .tool .arg{color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
 .tool .out{padding:8px 12px;border-top:1px solid var(--border);font:11.8px/1.5 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:260px;overflow-y:auto}
 .tool.running .name::after{content:' ⋯';color:var(--warn)}
+/* approval card: server→client 'approval' request (smart/command approval in a web session) */
+.msg.approval .avatar{background:linear-gradient(135deg,#e0a44c,#e06868);color:#1a1206}
+.acard{border:1px solid rgba(224,164,76,.45);background:rgba(224,164,76,.07);border-radius:12px;padding:11px 13px;max-width:760px}
+.acard .ahead{font-size:13px;font-weight:800;color:#ffd79a;margin-bottom:5px}
+.acard .adesc{font-size:12.5px;color:var(--ink);margin-bottom:6px}
+.acard .arun,.acard .apath,.acard .arisk,.acard .aef,.acard .awhy{font-size:11.5px;color:var(--muted);margin-bottom:5px}
+.acard .arisk{color:var(--warn)}
+.acard .awhy{color:var(--faint)}
+.acard pre.acmd{margin:0 0 8px;padding:9px 11px;border:1px solid var(--border);border-radius:8px;background:rgba(0,0,0,.28);font:12px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;color:var(--ink)}
+.acard ul.ajobs{margin:0 0 8px;padding-left:18px;font-size:12px;color:var(--ink)}
+.acard details.adiff{margin:0 0 8px;font-size:12px;color:var(--muted)}
+.acard details.adiff summary{cursor:pointer;color:var(--accent)}
+.acard details.adiff pre{margin:6px 0 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:rgba(0,0,0,.28);font:11.5px/1.5 var(--mono);max-height:260px;overflow:auto;white-space:pre-wrap}
+.acard .abtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.acard .abtn{font:inherit;font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:9px;border:1px solid var(--border);color:var(--ink);background:rgba(255,255,255,.03)}
+.acard .abtn:hover:not(:disabled){border-color:var(--accent2)}
+.acard .abtn:disabled{opacity:.45;cursor:default}
+.acard .abtn.once{border-color:rgba(63,179,127,.55);color:#b9ecd2;background:rgba(63,179,127,.14)}
+.acard .abtn.session,.acard .abtn.always{border-color:rgba(122,162,255,.45);color:#cfe0ff;background:rgba(122,162,255,.10)}
+.acard .abtn.deny{border-color:rgba(224,104,104,.5);color:#f4bcbc;background:rgba(224,104,104,.10)}
+.acard .astate{font-size:11.5px;color:var(--muted);margin-top:7px}
+.acard .astate:empty{display:none}
+.msg.approval.done .acard{opacity:.72}
+.srow .apw{color:var(--warn);font-size:11px;margin-right:3px}
 .msg.sys{justify-content:center;padding:0 24px}
 .msg.sys span{font-size:11.5px;color:var(--err);background:rgba(224,104,104,.08);border:1px solid rgba(224,104,104,.25);padding:4px 12px;border-radius:999px}
 .msg.sys .lease{display:flex;flex-direction:column;align-items:center;gap:7px;max-width:520px;text-align:center}
@@ -398,6 +422,8 @@ const S = {
   effUser: {},                         // session key -> level the USER chose (beats a stale session.info)
   pickEffort: null,                    // pre-mint effort intent (mirrors pickModel)
   localAuto: null,                     // /api/local-model → {served}; used only to spot a stale model id
+  approvals: new Map(),                // request_id -> approval card {rid,sid,srq,params,el,answered}
+  approvalSrq: new Map(),              // server-request id (srq-…) -> request_id (request.cancel maps back)
 };
 // Private Local Inference runs the plain alias `qwen3.8-27b-local`. No control-vector
 // `:auto` variant any more — it fought with every other engine loaded on :8180
@@ -608,6 +634,10 @@ function handleFrame(m, gen) {
     return;
   }
   if (m.method === 'event' && m.params) return handleEvent(m.params);
+  // Server→client request (approval, …): {"id":"srq-…","method":"approval","params":{…}}. It is NOT
+  // an event and NOT a reply to one of our own rpc() calls — before 12-31 this branch did not exist,
+  // so approval frames were dropped and the turn sat blocked for approvals.timeout (300s).
+  if (m.method && m.id != null && !S.pending.has(m.id)) return handleServerRequest(m);
   if (m.id && S.pending.has(m.id)) {
     const p = S.pending.get(m.id); clearTimeout(p.timer); S.pending.delete(m.id);
     if (m.error) p.reject(new Error(m.error.message || JSON.stringify(m.error)));
@@ -620,6 +650,7 @@ function handleEvent(ev) {
   const type = ev.type || '';
   if (type === 'gateway.ready') {
     S.wsReady = true; setStatus('ok', 'connected'); $('banner').classList.remove('show');
+    announceCapabilities();   // this client answers server→client requests (approval cards)
     paintThinkBtn(); loadSessions(); loadModel(); refreshLive(); refreshLocalAuto();
     { const ek = S.active && S.active.key, em = $('modelSel').value;
       // Reconnect must restore THIS session's effort, not reset it to the model default.
@@ -647,6 +678,9 @@ function handleEvent(ev) {
     return;
   }
   if (!isMySession(sid)) return;
+  if (type === 'request.cancel') { approvalCancelled(ev.payload); return; }   // withdrawn: timeout / answered elsewhere / session closed
+  if (type === 'approval.request' && ev.payload) { promptApprovalArrived(ev.payload, sid); return; }   // gateway wire (fresh socket mid-approval)
+  if (type === 'approval.settled' && ev.payload) { settleApproval(ev.payload.prompt_id, 'answered in another window'); return; }
   if (!isActive) {
     if (type === 'message.complete' || type === 'error' || type === 'subagent.complete'
         || type === 'subagent.failed' || type === 'session.info') sessionsDirty();
@@ -681,6 +715,197 @@ function isMySession(rtSid) {
 }
 let _sdTimer = null;
 function sessionsDirty() { clearTimeout(_sdTimer); _sdTimer = setTimeout(() => { loadSessions(); refreshLive(); }, 1200); }
+
+/* ============================ approvals (server→client requests) ============================ */
+/* A smart/command approval in a web session comes from the gateway as a JSON-RPC server→client
+ * request — {"id":"srq-…","method":"approval","params":{…}} — and the agent thread blocks until it
+ * is answered (approvals.timeout, 300s). This surface answers it with {"id":"srq-…","result":
+ * {"choice":"once|session|always|deny"}}. Cards key off params.request_id so a reconnect replay
+ * (session.resume → open_requests) never doubles one, and the gateway's request.cancel event
+ * (timeout / answered in another window / session closed) withdraws it. */
+function announceCapabilities() {
+  if (!S.ws || S.ws.readyState !== 1) return;
+  rpc('client.capabilities', { server_requests: true }).catch(() => {});
+  rpc('client.capabilities', { client: { name: 'hermes-lan-chat', version: APP_BUILD || 'dev', kind: 'webapp' } }).catch(() => {});
+}
+function handleServerRequest(m) {
+  if (m.method === 'approval' && m.params) return approvalArrived(m.id, m.params);
+  // Not drawable here (clarify, sudo, secret, preview…): answer "no handler" (-32601) so the
+  // backend withdraws it at once instead of parking the turn for the whole timeout.
+  try { S.ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'hermes-lan-chat: no handler for ' + m.method } })); } catch (_) {}
+}
+function approvalIsActive(a) {
+  return !!(S.active && a.sid && (a.sid === S.active.sid || a.sid === S.active.key));
+}
+function approvalPendingFor(sid) {
+  for (const a of S.approvals.values()) if (!a.answered && a.sid === sid) return true;
+  return false;
+}
+function approvalArrived(srqId, p) {
+  const rid = p.request_id || ('srq:' + srqId);
+  let a = S.approvals.get(rid);
+  if (!a) { a = { rid, sid: p.session_id || '', srq: srqId, wire: 'srq', gen: null, params: p, el: null, answered: null, btns: null, stateEl: null }; S.approvals.set(rid, a); }
+  else { if (srqId) a.srq = srqId; if (p.session_id) a.sid = p.session_id; }
+  if (srqId) S.approvalSrq.set(srqId, rid);
+  paintApproval(a);
+  return a;
+}
+/* The gateway's own wire (current clients): an `approval.request` event carrying prompt_id +
+ * execution_generation; answered with the approval.respond rpc. The relay only translates to the
+ * server-request shape on a socket that has shown it is old (prompt.submit without submission_id
+ * marks it), so a socket that reconnects mid-approval — page reload — sees THIS shape (or the
+ * resume reply's `prompts` list) and must still draw the card. */
+function promptApprovalArrived(p, sid) {
+  if (!p || !p.prompt_id) return null;
+  const params = { session_id: sid || p.session_id || '', request_id: p.prompt_id, kind: p.approval_kind || 'command',
+    command: p.command, description: p.description, choices: p.choices, jobs: p.jobs, why: p.why,
+    effect: p.effect, file_diff: p.file_diff, runs_on: p.runs_on };
+  let a = S.approvals.get(p.prompt_id);
+  if (!a) { a = { rid: p.prompt_id, sid: params.session_id, srq: null, wire: 'prompt', gen: p.execution_generation,
+                  params, el: null, answered: null, btns: null, stateEl: null }; S.approvals.set(a.rid, a); }
+  else { a.wire = 'prompt'; if (p.execution_generation != null) a.gen = p.execution_generation; if (sid) a.sid = sid; }
+  paintApproval(a);
+  return a;
+}
+function paintApproval(a) {
+  if (!approvalIsActive(a)) { renderSessions(); return; }   // sidebar mark; the card draws when that chat is opened
+  if (a.el && a.el.isConnected) { scrollDown(); return; }
+  a.el = buildApprovalCard(a);
+  stream.appendChild(a.el);
+  scrollDown();
+  syncApprovalHint(); renderSessions();
+}
+function buildApprovalCard(a) {
+  const p = a.params || {};
+  const kind = p.kind || 'command';
+  const wrap = document.createElement('div'); wrap.className = 'msg approval';
+  const av = document.createElement('div'); av.className = 'avatar'; av.textContent = '⚠'; wrap.appendChild(av);
+  const bubble = document.createElement('div'); bubble.className = 'bubble'; wrap.appendChild(bubble);
+  const who = document.createElement('div'); who.className = 'who'; who.textContent = 'Hermes · approval'; bubble.appendChild(who);
+  const card = document.createElement('div'); card.className = 'acard'; bubble.appendChild(card);
+  const titles = { command: 'Approval needed', access: 'Folder access request', network: 'Network access request',
+                   schedule: 'Scheduled job request', schedule_edit: 'Scheduled job change' };
+  const add = (cls, text) => { if (text === undefined || text === null || text === '') return null;
+    const d = document.createElement('div'); d.className = cls; d.textContent = String(text); card.appendChild(d); return d; };
+  add('ahead', '⚠ ' + (titles[kind] || 'Approval needed'));
+  add('adesc', p.description);
+  if (p.runs_on && p.runs_on !== 'local') add('arun', 'Runs on: ' + p.runs_on);
+  if (kind === 'access') add('apath', (p.path || '') + (p.access ? '  (' + String(p.access).replace(/_/g, ' ') + ')' : ''));
+  if (kind === 'network') add('apath', (p.host || '') + (p.label ? '  (' + p.label + ')' : ''));
+  add('arisk', p.risk);
+  if (Array.isArray(p.jobs) && p.jobs.length) {
+    const ul = document.createElement('ul'); ul.className = 'ajobs';
+    for (const j of p.jobs) { const li = document.createElement('li');
+      li.textContent = (j.index != null ? j.index + '. ' : '') + (j.name || '') + (j.summary ? ' — ' + j.summary : ''); ul.appendChild(li); }
+    card.appendChild(ul);
+  }
+  const cmd = String(p.command || '').trim();
+  if (cmd && kind !== 'schedule' && kind !== 'schedule_edit') {
+    const pre = document.createElement('pre'); pre.className = 'acmd'; pre.textContent = cmd; card.appendChild(pre);
+  }
+  if (p.file_diff && p.file_diff.diff) {
+    const det = document.createElement('details'); det.className = 'adiff';
+    const sum = document.createElement('summary'); sum.textContent = 'Show change · ' + (p.file_diff.path || '');
+    const pre = document.createElement('pre'); pre.textContent = String(p.file_diff.diff);
+    det.appendChild(sum); det.appendChild(pre); card.appendChild(det);
+  }
+  if (p.effect) {
+    const e = p.effect, bits = [];
+    if (e.action) bits.push(String(e.action));
+    if (Array.isArray(e.recipients) && e.recipients.length) bits.push('to ' + e.recipients.join(', '));
+    if (e.account) bits.push('as ' + e.account);
+    if (e.reversible === false) bits.push('cannot be undone');
+    add('aef', bits.join(' · '));
+  }
+  add('awhy', p.why);
+  const btns = document.createElement('div'); btns.className = 'abtns';
+  const labels = { once: 'Approve once', session: 'Allow for this session', always: 'Always allow', deny: 'Deny' };
+  const choices = (Array.isArray(p.choices) && p.choices.length) ? p.choices : ['once', 'deny'];
+  for (const ch of choices) {
+    const b = document.createElement('button'); b.className = 'abtn ' + ch; b.textContent = labels[ch] || ch;
+    b.onclick = () => answerApproval(a, ch); btns.appendChild(b);
+  }
+  card.appendChild(btns);
+  const st = document.createElement('div'); st.className = 'astate'; card.appendChild(st);
+  a.btns = btns; a.stateEl = st;
+  if (a.answered) lockApprovalCard(a, a.label || String(a.answered));
+  return wrap;
+}
+function approvalLabel(choice) {
+  return ({ once: 'Approved once', session: 'Allowed for this session', always: 'Always allowed', deny: 'Denied' })[choice] || String(choice);
+}
+function lockApprovalCard(a, text) {
+  if (a.btns) for (const b of a.btns.querySelectorAll('button')) b.disabled = true;
+  if (a.stateEl) a.stateEl.textContent = text || '';
+  if (a.el) a.el.classList.add('done');
+}
+function answerApproval(a, choice) {
+  if (a.answered) return;
+  a.answered = choice;
+  if (a.btns) for (const b of a.btns.querySelectorAll('button')) b.disabled = true;
+  if (a.stateEl) a.stateEl.textContent = 'sending…';
+  const fail = (e) => { a.answered = null; if (a.btns) for (const b of a.btns.querySelectorAll('button')) b.disabled = false;
+    if (a.stateEl) a.stateEl.textContent = 'could not answer: ' + (e && e.message || e); };
+  if (a.wire === 'prompt') {   // gateway wire: approval.respond with prompt_id + execution_generation
+    const pr = { session_id: a.sid, execution_generation: a.gen, prompt_id: a.rid, choice };
+    if (choice !== 'deny' && Array.isArray(a.params.jobs) && a.params.jobs.length) pr.include = a.params.jobs.map(j => j.index);
+    rpc('approval.respond', pr)
+      .then((r) => lockApprovalCard(a, approvalLabel(choice) + (r && r.status && r.status !== 'resolved' ? ' (' + r.status + ')' : '')))
+      .catch(fail);
+  } else {
+    let sent = false;
+    try { if (a.srq && S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify({ jsonrpc: '2.0', id: a.srq, result: { choice } })); sent = true; } } catch (_) {}
+    if (sent) lockApprovalCard(a, approvalLabel(choice));
+    else rpc('approval.respond', { session_id: a.sid, request_id: a.rid, choice })
+      .then(() => lockApprovalCard(a, approvalLabel(choice))).catch(fail);
+  }
+  syncApprovalHint(); renderSessions();
+}
+function settleApproval(rid, text) {
+  const a = S.approvals.get(rid);
+  if (!a) return;
+  S.approvals.delete(rid);
+  if (a.answered) return;     // our own answer: the card stays as the record
+  lockApprovalCard(a, text);
+  syncApprovalHint(); renderSessions();
+}
+function approvalCancelled(pl) {   // old wire: the relay's request.cancel for a server-request approval
+  if (!pl || (pl.method && pl.method !== 'approval')) return;
+  const rid = S.approvalSrq.get(pl.id) || null;
+  if (rid) S.approvalSrq.delete(pl.id);
+  if (!rid) return;
+  const txt = pl.reason === 'resolved' ? 'answered in another window'
+            : pl.reason === 'timeout' ? 'timed out — denied'
+            : pl.reason === 'session_closed' ? 'session closed'
+            : pl.reason ? 'withdrawn (' + pl.reason + ')' : 'withdrawn';
+  settleApproval(rid, txt);
+}
+/* session.resume on a live session replays what is still waiting: open_requests (server→client
+ * shape, old wire) and prompts (the gateway's approval.request payloads, current wire). Draw a card
+ * for each approval and drop one the backend no longer lists (settled while this socket was away). */
+function applyOpenRequests(sid, list, prompts) {
+  if (!S.active || !sid || (sid !== S.active.sid && sid !== S.active.key)) return;
+  const live = new Set();
+  for (const rq of (Array.isArray(list) ? list : [])) {
+    if (rq && rq.method === 'approval' && rq.params) { const a = approvalArrived(rq.id, rq.params); live.add(a.rid); }
+  }
+  for (const p of (Array.isArray(prompts) ? prompts : [])) {
+    if (p && p.kind === 'approval' && p.prompt_id) { const a = promptApprovalArrived(p, sid); live.add(a.rid); }
+  }
+  for (const [rid, a] of Array.from(S.approvals)) {
+    if (a.sid === sid && !a.answered && !live.has(rid)) {
+      S.approvals.delete(rid);
+      if (a.el && a.el.isConnected) lockApprovalCard(a, 'no longer pending');
+    }
+  }
+  syncApprovalHint(); renderSessions();
+}
+function syncApprovalHint() {
+  const hint = $('turnHint'); if (!hint) return;
+  const waiting = !!(S.active && [...S.approvals.values()].some(a => !a.answered && approvalIsActive(a) && a.el && a.el.isConnected));
+  if (waiting) hint.textContent = 'waiting for your approval';
+  else if (hint.textContent === 'waiting for your approval') hint.textContent = S.streaming ? 'Hermes is thinking…' : '';
+}
 
 /* ============================ rendering ============================ */
 function scrollDown() { stream.scrollTop = stream.scrollHeight; }
@@ -1172,7 +1397,8 @@ function renderSessions() {
     // turn status (round 8b — REST is_active was a 300s recency window, NOT a working
     // flag); S.streaming covers the open session instantly between polls.
     const working = LIVE_WORKING.has(S.live[s.id]) || (S.active?.key === s.id && S.streaming);
-    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>`;
+    const apWait = approvalPendingFor(s.id);
+    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}${apWait ? '<span class="apw" title="waiting for your approval">⚠</span>' : ''}${s.pinned ? '<span class="pin">📌</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(s.title || s.preview?.slice(0,40) || 'Untitled')}</span></div>`;
     b.onclick = () => openSession(s);
     box.appendChild(b);
   }
@@ -1241,6 +1467,7 @@ async function openSession(row) {
     // pane until the next delta happens to arrive. Later deltas append here;
     // message.complete carries the full text and replaces the placeholder.
     if ((r.status === 'working' || r.status === 'spawning') && gen === S.viewGen) startAssistant();
+    applyOpenRequests(r.session_id || S.active.sid, r.open_requests, r.prompts);
   } catch (e) {
     stream.innerHTML = '';
     S.leaseFork = null;                   // switching chats; drop any armed auto-fork
@@ -1376,6 +1603,7 @@ async function rehydrateActive(force) {
       S.active.sid = r.session_id;
     }
     S.active.gen = r.execution_generation ?? S.active.gen ?? 0;
+    applyOpenRequests(r.session_id || S.active.sid, r.open_requests, r.prompts);
     // Live-turn state sync (11-21): resume reports status 'working' while a
     // turn is in flight. Restore the running UI on attach; if a FORCED
     // reattach finds the turn finished (a socket blip ate the complete
@@ -1994,7 +2222,8 @@ function renderSearch(results) {
     b.dataset.sid = id;
     // Condensed like the main list: title only; date order comes from `ordered`.
     const working = LIVE_WORKING.has(S.live[id]) || (S.active?.key === id && S.streaming);   // same green pulse as the main list
-    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(r.title || id)}</span></div>`;
+    const apWait = approvalPendingFor(id);
+    b.innerHTML = `<div class="t">${working ? '<span class="live" title="working"></span>' : ''}${apWait ? '<span class="apw" title="waiting for your approval">⚠</span>' : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(r.title || id)}</span></div>`;
     b.onclick = () => openSession({ id, title: r.title, preview: snip, source: r.source, message_count: 0, last_active: rowTs(r), parent_session_id: r.parent_session_id });
     box.appendChild(b);
   }

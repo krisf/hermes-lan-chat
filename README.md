@@ -1425,3 +1425,76 @@ used since 12-27 — and its model metadata declares `reasoning.supported_effort
   text `HY41-OK`, zero error events; DB row `model=tencent/hy4.1-flash`,
   `billing_provider=custom`, `billing_base_url=https://openrouter.ai/api/v1`;
   probe session deleted.
+
+## Smart approvals in the web UI (2026-12-31, user report: "stall the session")
+
+**Symptom.** In a web-chat session a command smart-approval never appeared; the turn just sat
+there until the approval timed out (~300 s) and did nothing.
+
+**Root cause (code + repro).** The web client had no handler for the gateway's approval prompts:
+
+- `public/index.html` `handleFrame()` only knew `proxy_event`, `event`, and replies to its own
+  `rpc()` calls (`m.id && S.pending.has(m.id)`). A JSON-RPC server→client request — `method` +
+  `id` — matched none of them and was dropped. `grep -n capabilit server.js public/index.html`
+  was empty: the client never announced it could answer.
+- The live stack is `hermes serve` (:9119) relaying `/api/ws` to the gateway. The gateway opens
+  an approval as an **`approval.request` event** (`prompt_id`, `execution_generation`, `command`,
+  `description`, `choices`, `jobs?`, `why?`, `effect?`, `file_diff?`), answered by
+  `approval.respond {session_id, execution_generation, prompt_id, choice}`. The relay's
+  `OldPromptWire` (hermes_cli/web_server_session_relay_prompts.py) translates that to the legacy
+  **server-request frame** only for sockets that proved "old wire": the app's `prompt.submit`
+  (no `submission_id`) is rewritten by `fix_up_old_shape()` → `prompts.mark_old()`. Old-wire
+  requests look like `{"id":"relay-prompt-<prompt_id>","method":"approval","params":{session_id,
+  request_id(=prompt_id), command, description, choices, timeout_s, edit, effect}}`; the answer
+  is a response frame `{"id":"relay-prompt-…","result":{"choice":…}}`, which the relay turns
+  into the gateway's `approval.respond` (filling `include` with every job the card listed).
+- **Reload mid-approval**: a new socket is not yet old-wire, so the resume reply carries the
+  pending prompts itself — `session.resume` → `prompts: [{kind:"approval", prompt_id,
+  execution_generation, command, description, choices, …}]` (plus `open_requests: []`).
+
+**Fix (`public/index.html`).**
+
+- On `gateway.ready`: `client.capabilities {server_requests:true}` + client identity (the
+  gateway's result lists 21 answerable server requests incl. `approval`).
+- `handleFrame()`: `method` + `id` not in `S.pending` → `handleServerRequest()`: `approval` →
+  `approvalArrived()` card; anything else → JSON-RPC error `-32601` straight back so the
+  backend withdraws it at once instead of parking the turn.
+- Approval card (`.msg.approval` → `.acard`): title per kind (command / access / network /
+  schedule), description, `runs_on`, command in a `<pre>`, jobs list, `file_diff` in a
+  `<details>`, effect line, why, and one button per `choices` entry (once / session / always /
+  deny). Appended to `#stream` after the live bubble; answered → buttons disabled + label
+  ("Approved once", "Allowed for this session", "Always allowed", "Denied"); `.done`.
+- Answers: **old wire** → response frame `{jsonrpc:"2.0", id:<srq>, result:{choice}}`;
+  **gateway wire** → `approval.respond {session_id, execution_generation, prompt_id, choice}`
+  (+ `include` = all job indexes for an allow of a jobs card).
+- Withdrawal: old wire `request.cancel` event (relay mint; reason is always `resolved` on the
+  old wire) and gateway wire `approval.settled` event → card text "answered in another
+  window" / "timed out — denied" / "session closed"; card stays as the record.
+- Replay: `openSession()` and `rehydrateActive()` call
+  `applyOpenRequests(sid, r.open_requests, r.prompts)` — cards keyed by `request_id`/
+  `prompt_id` so a replay or event never doubles one; a card whose prompt is no longer listed
+  is locked "no longer pending".
+- Sidebar: `⚠` marker (`.apw`) on any row with a pending approval (`approvalPendingFor(s.id)`,
+  main list + search results); `#turnHint` shows "waiting for your approval".
+- Not covered: `clarify` prompts still get `-32601` from this client, i.e. unchanged behaviour
+  (they wait out their own timeout if no other viewer answers).
+
+**Evidence (2026-12-31, all against the deployed Tower container, `./redeploy.sh` then
+`--check` CHAT CONTRACT OK, image `f1f8d938b94a…`).**
+
+- `~/.hermes/cache/scratch/gate_approval_ui.py` (old wire, exact client behaviour):
+  `caps -> 21 True`; `APPROVAL FRAME id=relay-prompt-7aa906b5… cmd='systemctl --user stop
+  hermes-nonexistent-test.service' choices=['once','deny','session','always']`; `ANSWERED
+  once`; tool result `"approval": "Command required approval (stop/restart system service)
+  and was approved by the user."`; `APPROVAL-UI-GATE PASS` (13.0 s end-to-end).
+- `gate_approval_reload.py` (reload mid-approval): socket A receives the approval srq and
+  closes; socket B `session.resume` → `prompts: 1`, `open_requests: 0`; `approval.respond` →
+  `{"status":"resolved"}`; `message.complete` 3.0 s later → `RELOAD-GATE PASS`.
+- `~/.hermes/cache/scratch/uiharness/harness.js` (jsdom running the real `index.html`
+  script): 18/18 PASS — boot with no JS errors, card for the server-request frame, exact
+  command shown, 4 choice buttons, answer frame carries the srq id + choice, answered state
+  locked, `approval.request` event card, `approval.respond` params
+  (`prompt_id`/`execution_generation`/`choice`), `resolved` reply locks the card,
+  `prompts[]` replay draws a card, `approval.settled` withdraws it, pending count/hint
+  cleared, unknown server request answered `-32601`.
+- Gate probe sessions deleted after each run; no probe sessions left in the list.
