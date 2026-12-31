@@ -88,6 +88,9 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
   background:rgba(13,17,23,.75);backdrop-filter:blur(8px);min-height:54px}
 .topbar .title{font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 .topbar .meta{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44%}
+/* tokens/sec chip (desktop status-bar parity): "42 t/s" = avg output tok/s over the agent's last 10 API calls */
+.topbar .tps{font-size:11.5px;font-weight:700;color:#9fe0c0;background:rgba(63,179,127,.10);border:1px solid rgba(63,179,127,.32);
+  border-radius:999px;padding:3px 9px;white-space:nowrap;flex:none;cursor:default;letter-spacing:.01em}
 .iconbtn{padding:7px 10px;border-radius:9px;border:1px solid var(--border);background:var(--panel);font-size:12px;color:var(--muted);flex:none}
 .iconbtn:hover{color:var(--ink);border-color:var(--accent2)}
 .iconbtn.danger:hover{color:var(--err);border-color:var(--err)}
@@ -331,6 +334,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     </button>
     <div class="title" id="topTitle">New session</div>
     <div class="meta" id="topMeta"></div>
+    <span id="tpsTag" class="tps" hidden></span>
     <div class="modelpick" title="Session model"><select id="modelSel">
       <option value="qwen3.8-27b-local">Private Local Inference</option>
       <option value="tencent/hy4.1-flash">Tencent Hy4.1 Flash · OpenRouter</option>
@@ -424,6 +428,7 @@ const S = {
   localAuto: null,                     // /api/local-model → {served}; used only to spot a stale model id
   approvals: new Map(),                // request_id -> approval card {rid,sid,srq,params,el,answered}
   approvalSrq: new Map(),              // server-request id (srq-…) -> request_id (request.cancel maps back)
+  usage: new Map(),                    // session id -> {avg_tps, avg_latency_s} (desktop-style t/s chip)
 };
 // Private Local Inference runs the plain alias `qwen3.8-27b-local`. No control-vector
 // `:auto` variant any more — it fought with every other engine loaded on :8180
@@ -692,6 +697,7 @@ function handleEvent(ev) {
   else if (type === 'message.delta') { appendDelta(ev.payload?.text ?? '', ev.payload?.user_row_id); }
   else if (type === 'message.complete') {
     const p = ev.payload || {};
+    if (p.usage) applyUsage(sid, p.usage);   // turn-end usage view carries avg_tps (desktop t/s chip)
     if (p.text) {
       if (!S.liveMsg) startAssistant();
       const text = String(p.text);
@@ -708,7 +714,8 @@ function handleEvent(ev) {
     finishStream(false);
     leaseBubble(ev.payload?.message || 'agent error');
   }
-  else if (type === 'session.usage' || type === 'notice' || type === 'display.lease' || type === 'reasoning.available') { /* silent */ }
+  else if (type === 'session.usage') { applyUsage(sid, ev.payload); }
+  else if (type === 'notice' || type === 'display.lease' || type === 'reasoning.available') { /* silent */ }
 }
 function isMySession(rtSid) {
   return !!(rtSid && (S.mySids.has(rtSid) || (S.active && rtSid === S.active.sid)));
@@ -905,6 +912,46 @@ function syncApprovalHint() {
   const waiting = !!(S.active && [...S.approvals.values()].some(a => !a.answered && approvalIsActive(a) && a.el && a.el.isConnected));
   if (waiting) hint.textContent = 'waiting for your approval';
   else if (hint.textContent === 'waiting for your approval') hint.textContent = S.streaming ? 'Hermes is thinking…' : '';
+}
+
+/* ============================ tokens/sec chip (desktop parity) ============================ */
+/* The desktop client's status bar shows "42 t/s": output tokens per second averaged over the
+ * agent's last 10 API calls (agent._api_latency_history / _api_output_history, deque(maxlen=10)
+ * → gateway/session_usage.py tokens_per_s, or the nested TUI view's avg_tps). All three sources
+ * are already on this wire: `session.usage` events (one after every API call), `message.complete`
+ * .usage (turn end), and the `session.stats` rpc on open. Only a live in-process agent carries
+ * the rolling history, so a freshly resumed session shows nothing until its next reply. */
+function usageTps(u) {
+  if (!u) return null;
+  const v = u.avg_tps ?? u.tokens_per_s ?? null;
+  return (typeof v === 'number' && isFinite(v) && v > 0) ? v : null;
+}
+function applyUsage(sid, payload) {
+  if (!payload) return;
+  const key = sid || S.active?.sid || S.active?.key;
+  if (!key) return;
+  const u = payload.usage || payload;   // session.usage frame nests the TUI view; stats / complete.usage are flat
+  const prev = S.usage.get(key) || {};
+  const tps = usageTps(u) ?? usageTps(prev);
+  const lat = (typeof u.avg_latency_s === 'number' ? u.avg_latency_s : prev.avg_latency_s);
+  S.usage.set(key, { avg_tps: tps, avg_latency_s: lat });
+  paintTps();
+}
+function paintTps() {
+  const el = $('tpsTag'); if (!el) return;
+  const u = S.active ? (S.usage.get(S.active.sid) || S.usage.get(S.active.key)) : null;
+  const tps = usageTps(u);
+  if (tps == null) { el.hidden = true; el.textContent = ''; return; }
+  el.textContent = Math.round(tps) + ' t/s';
+  el.title = 'Output tokens per second, averaged over the last 10 model calls';
+  el.hidden = false;
+}
+function loadUsageStats(sid, gen) {
+  if (!sid) return;
+  rpc('session.stats', { session_id: sid }).then((s) => {
+    if (gen != null && gen !== S.viewGen) return;
+    if (s) applyUsage(sid, s);
+  }).catch(() => {});
 }
 
 /* ============================ rendering ============================ */
@@ -1419,6 +1466,7 @@ async function openSession(row) {
   S.active = { sid: null, key: row.id, title: row.title };
   setTopTitle(row.title || 'Untitled');
   $('topMeta').textContent = `${row.message_count || 0} messages · source ${row.source || '?'} · ${timeAgo(row.last_active || 0)}`;
+  paintTps();   // chip follows the open session (hidden until that session's usage is known)
   $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = '';
   $('btnPin').innerHTML = row.pinned ? '📌<span class="btxt">&nbsp;pinned</span>' : '📌';
   renderSessions();
@@ -1428,6 +1476,7 @@ async function openSession(row) {
     if (gen !== S.viewGen) return;                     // user switched away mid-resume
     S.active.sid = r.session_id;
     S.active.gen = r.execution_generation ?? 0;   // canonical interrupt fence
+    loadUsageStats(r.session_id || row.id, gen);  // seed the t/s chip (live agent's rolling 10-call avg)
     S.mySids.add(r.session_id); S.myKeys.add(row.id);
     S.subs.clear(); S.failedSubs = []; renderTray();
     if (S.picks[row.id]) S.pickModel = S.picks[row.id];   // this chat's pick survives reconnect/replay; Edit-3 guard re-applies it if resume reports a stale default
@@ -1552,6 +1601,7 @@ async function newSession() {
     reportView();
     applyThinking(r.session_id);
     setTopTitle('New session'); $('topMeta').textContent = 'fresh session · ' + short(r.info?.model);
+    paintTps();
     // keep the user's chosen model across "new session" (11-15): the create
     // response reports the gateway default; re-apply the remembered pick AFTER
     // the meta line so the fresh-session caption shows the model it REALLY runs.
@@ -1603,6 +1653,7 @@ async function rehydrateActive(force) {
       S.active.sid = r.session_id;
     }
     S.active.gen = r.execution_generation ?? S.active.gen ?? 0;
+    loadUsageStats(r.session_id || S.active.sid);
     applyOpenRequests(r.session_id || S.active.sid, r.open_requests, r.prompts);
     // Live-turn state sync (11-21): resume reports status 'working' while a
     // turn is in flight. Restore the running UI on attach; if a FORCED
@@ -2186,7 +2237,7 @@ $('btnDel').onclick = async () => {
     S.sessAll = (S.sessAll || []).filter(s => s.id !== key);
     S.sessions = S.sessAll; S.myKeys.delete(key);
     renderSessions();
-    S.active = null; setTopTitle('New session'); $('topMeta').textContent = '';
+    S.active = null; setTopTitle('New session'); $('topMeta').textContent = ''; paintTps();
     $('btnRename').style.display = $('btnPin').style.display = $('btnDel').style.display = 'none';
     renderEmpty(); loadSessions(true);
   } else {

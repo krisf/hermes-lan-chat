@@ -1505,3 +1505,45 @@ there until the approval timed out (~300 s) and did nothing.
   expected_generation=`, 200 `{"ok":true,"deleted_ids":[…]}` ×7) and verified gone in
   `GET /api/sessions?…&archived=include` and `state.db`. Probe scripts must verify deletion
   against the list, not trust a bare RPC reply.
+
+## Tokens/sec chip — desktop status-bar parity (2026-12-31, user order)
+
+**Ask:** the Hermes desktop client shows a `42 t/s` stat for a session; the web chat did not.
+
+**What the desktop actually shows** (`apps/desktop/src/lib/statusbar.tsx`): `tokensPerSecondLabel`
+= `${Math.round(avg_tps)} t/s`, tooltip "Output tokens per second, averaged over the last 10
+model calls" — `avg_tps` is `tokens_per_s` from `agent._api_latency_history` /
+`_api_output_history` (both `deque(maxlen=10)`, output tokens ÷ latency over the last 10 API
+calls; empty before the first completed call). Its `usageFromTick` rule: a partial tick never
+zeroes a counter it did not carry.
+
+**Web implementation (`public/index.html`).**
+
+- `#tpsTag` chip in the topbar (right of `#topMeta`, visible on mobile too where `.meta` is
+  hidden): `<span id="tpsTag" class="tps" hidden></span>`, `.topbar .tps` = green pill.
+- `S.usage` Map (session id → `{avg_tps, avg_latency_s}`); `applyUsage(sid, payload)` reads
+  `payload.usage.avg_tps` (session.usage frames nest the TUI view) or flat `tokens_per_s` /
+  `avg_tps` (`session.stats`, `message.complete.usage`); `paintTps()` renders
+  `Math.round(tps) + ' t/s'` with the desktop tooltip, hidden when no figure exists for the
+  open session; absent/zero tps in a later tick keeps the previous value.
+- Sources on the existing wire: `session.usage` events (one after every API call),
+  `message.complete.usage` (turn end; `tui_usage` view), and `rpc('session.stats',
+  {session_id})` on `openSession` / `rehydrateActive` (flat stats dict) — only an in-process
+  agent carries the 10-call history, so a cold resumed session hides the chip until its next
+  reply, exactly like the desktop's blank state.
+- `paintTps()` also runs on new session / delete / session switch so the chip always reflects
+  the open session.
+
+**Evidence (12-31).**
+
+- Live gateway probe (`~/.hermes/cache/scratch/probe_usage.py`): `session.usage` frame payload
+  carries `usage.avg_tps = 0.4` + flat `tokens_per_s = 0.44`, `message.complete.usage.avg_tps =
+  0.4`, `session.stats` → `tokens_per_s 0.44, avg_latency_s 94.17, api_calls 1` (probe session
+  deleted via the fenced DELETE afterwards).
+- `~/.hermes/cache/scratch/uiharness/tps_harness.js` (jsdom on the real page script): 12/12
+  PASS — hidden at boot, `session.usage` → "42 t/s" + desktop tooltip, tps-less keep-alive frame
+  keeps the value, `message.complete.usage` → "63 t/s", `session.stats` flat → "13 t/s", other
+  session hidden, switch back restores, 0/null tps tick merges, fresh null-tps session hidden.
+  Approval harness still 18/18.
+- Deployed via `./redeploy.sh`; served build `a97cfe086de2` = local `index.html` sha;
+  `--check` CHAT CONTRACT OK.
