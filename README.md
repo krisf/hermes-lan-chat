@@ -1497,4 +1497,11 @@ there until the approval timed out (~300 s) and did nothing.
   (`prompt_id`/`execution_generation`/`choice`), `resolved` reply locks the card,
   `prompts[]` replay draws a card, `approval.settled` withdraws it, pending count/hint
   cleared, unknown server request answered `-32601`.
-- Gate probe sessions deleted after each run; no probe sessions left in the list.
+- Gate cleanup (corrected 12-31): the gates' `session.delete` RPC does NOT exist on the
+  `hermes serve` gateway wire (it is a tui_gateway method) — the call answered an error the
+  gate swallowed, and 7 probe sessions (`Run systemctl stop…`, `Run echo append…`, `#2 #3 #4`)
+  were left in the list. They were deleted with the UI's own fenced path
+  (`GET /api/session?id=` → `DELETE /api/session?id=&request_id=<64hex>&expected_revision=&
+  expected_generation=`, 200 `{"ok":true,"deleted_ids":[…]}` ×7) and verified gone in
+  `GET /api/sessions?…&archived=include` and `state.db`. Probe scripts must verify deletion
+  against the list, not trust a bare RPC reply.
